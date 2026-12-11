@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 pub enum NvueImplementation {
     Hbn3_2_3,
     Hbn3_6_0,
+    Hbn4_0_0rc,
 }
 
 impl NvueImplementation {
@@ -24,6 +25,7 @@ impl NvueImplementation {
         match self {
             Self::Hbn3_2_3 => include_str!("../../schemas/hbn-3.2.3.json"),
             Self::Hbn3_6_0 => include_str!("../../schemas/hbn-3.6.0.json"),
+            Self::Hbn4_0_0rc => include_str!("../../schemas/hbn-4.0.0.omalign.1.4.json"),
         }
     }
 }
