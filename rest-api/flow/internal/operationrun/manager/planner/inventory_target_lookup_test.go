@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	dbquery "github.com/NVIDIA/infra-controller/rest-api/flow/internal/db/query"
+	"github.com/NVIDIA/infra-controller/rest-api/flow/internal/nicoapi"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/internal/operation"
 	operationrun "github.com/NVIDIA/infra-controller/rest-api/flow/internal/operationrun"
 	identifier "github.com/NVIDIA/infra-controller/rest-api/flow/pkg/common/Identifier"
@@ -49,7 +50,7 @@ func TestInventoryTargetLookupTargetsFromRackSpecFiltersComponentTypes(t *testin
 			),
 		},
 	}
-	lookup := NewInventoryTargetLookup(inventory, nil)
+	lookup := NewInventoryTargetLookup(inventory, nil, nil)
 
 	targets, err := lookup.TargetsFromSpec(
 		context.Background(),
@@ -101,7 +102,7 @@ func TestInventoryTargetLookupTargetsFromComponentSpec(t *testing.T) {
 			),
 		},
 	}
-	lookup := NewInventoryTargetLookup(inventory, nil)
+	lookup := NewInventoryTargetLookup(inventory, nil, nil)
 
 	targets, err := lookup.TargetsFromSpec(
 		context.Background(),
@@ -140,118 +141,56 @@ func TestInventoryTargetLookupTargetsFromComponentSpec(t *testing.T) {
 	)
 }
 
-func TestInventoryTargetLookupTargetsFromNVLDomainSpec(t *testing.T) {
-	t.Run("filters component types across domain racks", func(t *testing.T) {
-		domainID := uuid.New()
-		rackOneID := uuid.New()
-		rackTwoID := uuid.New()
-		computeOneID := uuid.New()
-		computeTwoID := uuid.New()
-		inventory := &fakeInventoryTargetSource{
-			domainRacks: map[uuid.UUID][]*rack.Rack{
-				domainID: {
-					rackWithComponents(rackOneID),
-					rackWithComponents(rackTwoID),
-				},
-			},
-			racksByID: map[uuid.UUID]*rack.Rack{
-				rackOneID: rackWithComponents(
-					rackOneID,
-					componentWithRack(
-						computeOneID,
-						rackOneID,
-						devicetypes.ComponentTypeCompute,
-						"",
-					),
-				),
-				rackTwoID: rackWithComponents(
-					rackTwoID,
-					componentWithRack(
-						computeTwoID,
-						rackTwoID,
-						devicetypes.ComponentTypeCompute,
-						"",
-					),
-				),
-			},
-		}
+func TestInventoryTargetLookupTargetsFromNVLDomainSpecMergesTargetsBeforeLimit(t *testing.T) {
+	domainID := uuid.New()
+	rackID := uuid.New()
+	computeID := uuid.New()
+	nvSwitchID := uuid.New()
+	compute := componentPointerWithRack(computeID, rackID, devicetypes.ComponentTypeCompute, "machine-1")
+	nvSwitch := componentPointerWithRack(nvSwitchID, rackID, devicetypes.ComponentTypeNVSwitch, "switch-1")
+	inventory := &fakeInventoryTargetSource{
+		componentsByID: map[uuid.UUID]*inventorycomponent.Component{
+			computeID:  compute,
+			nvSwitchID: nvSwitch,
+		},
+		externalComponents: []*inventorycomponent.Component{compute, nvSwitch},
+	}
+	domains := fakeNVLinkDomainReader{&nicoapi.NVLinkDomain{
+		ID: domainID,
+		Members: []nicoapi.NVLinkDomainMember{
+			{SlotIndex: 1, ComponentType: "Compute"},
+			{SlotIndex: 2, ComponentType: "Switch"},
+		},
+		ComputeMachineIDs: []string{"machine-1"},
+		SwitchIDs:         []string{"switch-1"},
+	}}
 
-		targets, err := NewInventoryTargetLookup(inventory, nil).TargetsFromSpec(
-			context.Background(),
-			&operation.TargetSpec{
-				NVLDomains: []operation.NVLDomainTarget{
-					{
-						Identifier: identifier.Identifier{ID: domainID},
-						ComponentTypes: []devicetypes.ComponentType{
-							devicetypes.ComponentTypeCompute,
-						},
-					},
+	targets, err := NewInventoryTargetLookup(inventory, domains, nil).TargetsFromSpec(
+		context.Background(),
+		&operation.TargetSpec{
+			NVLDomains: []operation.NVLDomainTarget{
+				{
+					Identifier:     identifier.Identifier{ID: domainID},
+					ComponentTypes: []devicetypes.ComponentType{devicetypes.ComponentTypeCompute},
+				},
+				{
+					Identifier:     identifier.Identifier{ID: domainID},
+					ComponentTypes: []devicetypes.ComponentType{devicetypes.ComponentTypeNVSwitch},
 				},
 			},
-			TargetLookupOptions{},
-		)
-		require.NoError(t, err)
-		require.Equal(t, []operation.RackExecutionTarget{
-			{
-				RackID: rackOneID,
-				ComponentsByType: operation.ComponentsByType{
-					devicetypes.ComponentTypeCompute: {computeOneID},
-				},
+		},
+		TargetLookupOptions{MaxTargets: 1},
+	)
+	require.NoError(t, err)
+	require.Equal(t, []operation.RackExecutionTarget{
+		{
+			RackID: rackID,
+			ComponentsByType: operation.ComponentsByType{
+				devicetypes.ComponentTypeCompute:  {computeID},
+				devicetypes.ComponentTypeNVSwitch: {nvSwitchID},
 			},
-			{
-				RackID: rackTwoID,
-				ComponentsByType: operation.ComponentsByType{
-					devicetypes.ComponentTypeCompute: {computeTwoID},
-				},
-			},
-		}, targets)
-	})
-
-	t.Run("merges repeated racks before enforcing limit", func(t *testing.T) {
-		domainID := uuid.New()
-		rackID := uuid.New()
-		computeID := uuid.New()
-		nvSwitchID := uuid.New()
-		inventory := &fakeInventoryTargetSource{
-			domainRacks: map[uuid.UUID][]*rack.Rack{
-				domainID: {rackWithComponents(rackID)},
-			},
-			racksByID: map[uuid.UUID]*rack.Rack{
-				rackID: rackWithComponents(
-					rackID,
-					componentWithRack(computeID, rackID, devicetypes.ComponentTypeCompute, ""),
-					componentWithRack(nvSwitchID, rackID, devicetypes.ComponentTypeNVSwitch, ""),
-				),
-			},
-		}
-
-		targets, err := NewInventoryTargetLookup(inventory, nil).TargetsFromSpec(
-			context.Background(),
-			&operation.TargetSpec{
-				NVLDomains: []operation.NVLDomainTarget{
-					{
-						Identifier:     identifier.Identifier{ID: domainID},
-						ComponentTypes: []devicetypes.ComponentType{devicetypes.ComponentTypeCompute},
-					},
-					{
-						Identifier:     identifier.Identifier{ID: domainID},
-						ComponentTypes: []devicetypes.ComponentType{devicetypes.ComponentTypeNVSwitch},
-					},
-				},
-			},
-			TargetLookupOptions{MaxTargets: 1},
-		)
-		require.NoError(t, err)
-		require.Equal(t, []operation.RackExecutionTarget{
-			{
-				RackID: rackID,
-				ComponentsByType: operation.ComponentsByType{
-					devicetypes.ComponentTypeCompute:  {computeID},
-					devicetypes.ComponentTypeNVSwitch: {nvSwitchID},
-				},
-			},
-		}, targets)
-	})
+		},
+	}, targets)
 }
 
 func TestInventoryTargetLookupTargetsFromDefaultScopeAppliesComponentFilter(t *testing.T) {
@@ -277,7 +216,7 @@ func TestInventoryTargetLookupTargetsFromDefaultScopeAppliesComponentFilter(t *t
 			),
 		},
 	}
-	lookup := NewInventoryTargetLookup(inventory, nil)
+	lookup := NewInventoryTargetLookup(inventory, nil, nil)
 
 	targets, err := lookup.TargetsFromDefaultScope(
 		context.Background(),
@@ -330,7 +269,7 @@ func TestInventoryTargetLookupTargetsFromDefaultScopeRejectsLimitOverflow(t *tes
 			),
 		},
 	}
-	lookup := NewInventoryTargetLookup(inventory, nil)
+	lookup := NewInventoryTargetLookup(inventory, nil, nil)
 
 	_, err := lookup.TargetsFromDefaultScope(
 		context.Background(),
@@ -379,7 +318,7 @@ func TestInventoryTargetLookupTargetsFromDefaultScopeLimitsFilteredTargets(t *te
 			),
 		},
 	}
-	lookup := NewInventoryTargetLookup(inventory, nil)
+	lookup := NewInventoryTargetLookup(inventory, nil, nil)
 
 	targets, err := lookup.TargetsFromDefaultScope(
 		context.Background(),
@@ -428,7 +367,7 @@ func TestInventoryTargetLookupTargetsFromRunsReadsAllMaterializedTargets(t *test
 			},
 		},
 	}
-	lookup := NewInventoryTargetLookup(nil, store)
+	lookup := NewInventoryTargetLookup(nil, nil, store)
 
 	targets, err := lookup.TargetsFromRuns(
 		context.Background(),
@@ -460,19 +399,10 @@ func TestInventoryTargetLookupTargetsFromRunsReadsAllMaterializedTargets(t *test
 type fakeInventoryTargetSource struct {
 	racks              []*rack.Rack
 	racksByID          map[uuid.UUID]*rack.Rack
-	domainRacks        map[uuid.UUID][]*rack.Rack
 	componentsByID     map[uuid.UUID]*inventorycomponent.Component
 	externalComponents []*inventorycomponent.Component
 	total              int32
 	paginations        []dbquery.Pagination
-}
-
-func (s *fakeInventoryTargetSource) GetRacksForNVLDomain(
-	_ context.Context,
-	id identifier.Identifier,
-	_ bool,
-) ([]*rack.Rack, error) {
-	return s.domainRacks[id.ID], nil
 }
 
 func (s *fakeInventoryTargetSource) GetRackByIdentifier(
@@ -538,6 +468,15 @@ func (s *fakeInventoryTargetSource) GetComponentsByExternalIDs(
 	_ []string,
 ) ([]*inventorycomponent.Component, error) {
 	return s.externalComponents, nil
+}
+
+type fakeNVLinkDomainReader struct{ domain *nicoapi.NVLinkDomain }
+
+func (f fakeNVLinkDomainReader) GetNVLinkDomain(_ context.Context, id uuid.UUID) (*nicoapi.NVLinkDomain, error) {
+	if f.domain == nil || f.domain.ID != id {
+		return nil, status.Error(codes.NotFound, "no domain")
+	}
+	return f.domain, nil
 }
 
 type fakeOperationRunTargetSource struct {

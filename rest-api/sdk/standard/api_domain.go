@@ -26,6 +26,184 @@ import (
 // DomainAPIService DomainAPI service
 type DomainAPIService service
 
+type ApiDeleteNvlinkDomainRequest struct {
+	ctx        context.Context
+	ApiService *DomainAPIService
+	siteId     *string
+	org        string
+	id         string
+}
+
+// ID of the Site
+func (r ApiDeleteNvlinkDomainRequest) SiteId(siteId string) ApiDeleteNvlinkDomainRequest {
+	r.siteId = &siteId
+	return r
+}
+
+func (r ApiDeleteNvlinkDomainRequest) Execute() (*MessageResponse, *http.Response, error) {
+	return r.ApiService.DeleteNvlinkDomainExecute(r)
+}
+
+/*
+DeleteNvlinkDomain Delete an NVLink Domain
+
+Ask NICo Core to delete an NVLink Domain at a Flow-enabled Site. Requires an Infrastructure Provider and the PROVIDER_ADMIN role.
+
+Deletion is asynchronous. Until it completes, the Domain is still returned with `deletionRequestedAt` set, and operations that target it fail.
+
+	@param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
+	@param org Name of the Org
+	@param id NICo Core NVLink Domain UUID
+	@return ApiDeleteNvlinkDomainRequest
+*/
+func (a *DomainAPIService) DeleteNvlinkDomain(ctx context.Context, org string, id string) ApiDeleteNvlinkDomainRequest {
+	return ApiDeleteNvlinkDomainRequest{
+		ApiService: a,
+		ctx:        ctx,
+		org:        org,
+		id:         id,
+	}
+}
+
+// Execute executes the request
+//
+//	@return MessageResponse
+func (a *DomainAPIService) DeleteNvlinkDomainExecute(r ApiDeleteNvlinkDomainRequest) (*MessageResponse, *http.Response, error) {
+	var (
+		localVarHTTPMethod  = http.MethodDelete
+		localVarPostBody    interface{}
+		formFiles           []formFile
+		localVarReturnValue *MessageResponse
+	)
+
+	localBasePath, err := a.client.cfg.ServerURLWithContext(r.ctx, "DomainAPIService.DeleteNvlinkDomain")
+	if err != nil {
+		return localVarReturnValue, nil, &GenericOpenAPIError{error: err.Error()}
+	}
+
+	localVarPath := localBasePath + "/v2/org/{org}/nico/domain/nvlink/{id}"
+	localVarPath = strings.Replace(localVarPath, "{"+"org"+"}", url.PathEscape(parameterValueToString(r.org, "org")), -1)
+	localVarPath = strings.Replace(localVarPath, "{"+"id"+"}", url.PathEscape(parameterValueToString(r.id, "id")), -1)
+
+	localVarHeaderParams := make(map[string]string)
+	localVarQueryParams := url.Values{}
+	localVarFormParams := url.Values{}
+	if r.siteId == nil {
+		return localVarReturnValue, nil, reportError("siteId is required and must be specified")
+	}
+	if strlen(r.id) < 1 {
+		return localVarReturnValue, nil, reportError("id must have at least 1 elements")
+	}
+
+	parameterAddToHeaderOrQuery(localVarQueryParams, "siteId", r.siteId, "form", "")
+	// to determine the Content-Type header
+	localVarHTTPContentTypes := []string{}
+
+	// set Content-Type header
+	localVarHTTPContentType := selectHeaderContentType(localVarHTTPContentTypes)
+	if localVarHTTPContentType != "" {
+		localVarHeaderParams["Content-Type"] = localVarHTTPContentType
+	}
+
+	// to determine the Accept header
+	localVarHTTPHeaderAccepts := []string{"application/json"}
+
+	// set Accept header
+	localVarHTTPHeaderAccept := selectHeaderAccept(localVarHTTPHeaderAccepts)
+	if localVarHTTPHeaderAccept != "" {
+		localVarHeaderParams["Accept"] = localVarHTTPHeaderAccept
+	}
+	req, err := a.client.prepareRequest(r.ctx, localVarPath, localVarHTTPMethod, localVarPostBody, localVarHeaderParams, localVarQueryParams, localVarFormParams, formFiles)
+	if err != nil {
+		return localVarReturnValue, nil, err
+	}
+
+	localVarHTTPResponse, err := a.client.callAPI(req)
+	if err != nil || localVarHTTPResponse == nil {
+		return localVarReturnValue, localVarHTTPResponse, err
+	}
+
+	localVarBody, err := io.ReadAll(localVarHTTPResponse.Body)
+	localVarHTTPResponse.Body.Close()
+	localVarHTTPResponse.Body = io.NopCloser(bytes.NewBuffer(localVarBody))
+	if err != nil {
+		return localVarReturnValue, localVarHTTPResponse, err
+	}
+
+	if localVarHTTPResponse.StatusCode >= 300 {
+		newErr := &GenericOpenAPIError{
+			body:  localVarBody,
+			error: localVarHTTPResponse.Status,
+		}
+		if localVarHTTPResponse.StatusCode == 400 {
+			var v NICoAPIError
+			err = a.client.decode(&v, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+			if err != nil {
+				newErr.error = err.Error()
+				return localVarReturnValue, localVarHTTPResponse, newErr
+			}
+			newErr.error = formatErrorMessage(localVarHTTPResponse.Status, &v)
+			newErr.model = v
+			return localVarReturnValue, localVarHTTPResponse, newErr
+		}
+		if localVarHTTPResponse.StatusCode == 403 {
+			var v NICoAPIError
+			err = a.client.decode(&v, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+			if err != nil {
+				newErr.error = err.Error()
+				return localVarReturnValue, localVarHTTPResponse, newErr
+			}
+			newErr.error = formatErrorMessage(localVarHTTPResponse.Status, &v)
+			newErr.model = v
+			return localVarReturnValue, localVarHTTPResponse, newErr
+		}
+		if localVarHTTPResponse.StatusCode == 404 {
+			var v NICoAPIError
+			err = a.client.decode(&v, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+			if err != nil {
+				newErr.error = err.Error()
+				return localVarReturnValue, localVarHTTPResponse, newErr
+			}
+			newErr.error = formatErrorMessage(localVarHTTPResponse.Status, &v)
+			newErr.model = v
+			return localVarReturnValue, localVarHTTPResponse, newErr
+		}
+		if localVarHTTPResponse.StatusCode == 412 {
+			var v NICoAPIError
+			err = a.client.decode(&v, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+			if err != nil {
+				newErr.error = err.Error()
+				return localVarReturnValue, localVarHTTPResponse, newErr
+			}
+			newErr.error = formatErrorMessage(localVarHTTPResponse.Status, &v)
+			newErr.model = v
+			return localVarReturnValue, localVarHTTPResponse, newErr
+		}
+		if localVarHTTPResponse.StatusCode == 504 {
+			var v NICoAPIError
+			err = a.client.decode(&v, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+			if err != nil {
+				newErr.error = err.Error()
+				return localVarReturnValue, localVarHTTPResponse, newErr
+			}
+			newErr.error = formatErrorMessage(localVarHTTPResponse.Status, &v)
+			newErr.model = v
+		}
+		return localVarReturnValue, localVarHTTPResponse, newErr
+	}
+
+	err = a.client.decode(&localVarReturnValue, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+	if err != nil {
+		newErr := &GenericOpenAPIError{
+			body:  localVarBody,
+			error: err.Error(),
+		}
+		return localVarReturnValue, localVarHTTPResponse, newErr
+	}
+
+	return localVarReturnValue, localVarHTTPResponse, nil
+}
+
 type ApiFactoryResetNvlinkDomainRequest struct {
 	ctx                 context.Context
 	ApiService          *DomainAPIService
@@ -63,7 +241,7 @@ Failed or uncertain reset submissions are not retried automatically. After a tim
 
 	@param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
 	@param org Name of the organization whose provider owns the Site.
-	@param id Domain ID returned by GET /domain/nvlink, identifying the Flow inventory Domain. This is distinct from a Core nvlink-domain CLI declaration UUID.
+	@param id NICo Core NVLink Domain UUID, as returned by GET /domain/nvlink.
 	@return ApiFactoryResetNvlinkDomainRequest
 */
 func (a *DomainAPIService) FactoryResetNvlinkDomain(ctx context.Context, org string, id string) ApiFactoryResetNvlinkDomainRequest {
@@ -673,7 +851,7 @@ func (r ApiGetAllNvlinkDomainRequest) PageSize(pageSize int32) ApiGetAllNvlinkDo
 	return r
 }
 
-// Order by name; immutable Rack UUID ascending breaks ties.
+// Order by name. Domain names are not unique; Domain ID ascending breaks ties.
 func (r ApiGetAllNvlinkDomainRequest) OrderBy(orderBy string) ApiGetAllNvlinkDomainRequest {
 	r.orderBy = &orderBy
 	return r
@@ -891,7 +1069,7 @@ Retrieve an NVLink Domain for a Flow-enabled Site. Requires an Infrastructure Pr
 
 	@param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
 	@param org Name of the Org
-	@param id Case-sensitive NVLink Domain ID
+	@param id NICo Core NVLink Domain UUID
 	@return ApiGetNvlinkDomainRequest
 */
 func (a *DomainAPIService) GetNvlinkDomain(ctx context.Context, org string, id string) ApiGetNvlinkDomainRequest {

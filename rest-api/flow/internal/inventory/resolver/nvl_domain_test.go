@@ -5,123 +5,171 @@ package resolver
 
 import (
 	"context"
-	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
+	"github.com/NVIDIA/infra-controller/rest-api/flow/internal/nicoapi"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/internal/operation"
 	identifier "github.com/NVIDIA/infra-controller/rest-api/flow/pkg/common/Identifier"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/pkg/common/deviceinfo"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/pkg/common/devicetypes"
-	"github.com/NVIDIA/infra-controller/rest-api/flow/pkg/inventoryobjects/rack"
+	"github.com/NVIDIA/infra-controller/rest-api/flow/pkg/inventoryobjects/component"
 )
 
-func TestResolveNVLDomainRackTargets(t *testing.T) {
-	domainOneID := uuid.New()
-	domainTwoID := uuid.New()
-	rackOneID := uuid.New()
-	rackTwoID := uuid.New()
-	lookupErr := errors.New("lookup failed")
+func TestResolveNVLDomainComponentTargets(t *testing.T) {
+	domainID := uuid.New()
+	computeUUID, switchUUID, shelfUUID := uuid.New(), uuid.New(), uuid.New()
+	inventory := fakeComponentsByExternalID{
+		"machine-1": {Type: devicetypes.ComponentTypeCompute, ComponentID: "machine-1", Info: deviceinfo.DeviceInfo{ID: computeUUID}},
+		"switch-1":  {Type: devicetypes.ComponentTypeNVSwitch, ComponentID: "switch-1", Info: deviceinfo.DeviceInfo{ID: switchUUID}},
+		// A Flow component of another type must not stand in for a member.
+		"switch-2": {Type: devicetypes.ComponentTypePowerShelf, ComponentID: "switch-2", Info: deviceinfo.DeviceInfo{ID: shelfUUID}},
+	}
+	members := []nicoapi.NVLinkDomainMember{
+		{RackIndex: 0, SlotIndex: 1, ComponentType: "Compute"},
+		{RackIndex: 0, SlotIndex: 2, ComponentType: "Switch"},
+	}
+	discovered := func(mutate func(*nicoapi.NVLinkDomain)) *nicoapi.NVLinkDomain {
+		domain := &nicoapi.NVLinkDomain{
+			ID:                domainID,
+			Members:           members,
+			ComputeMachineIDs: []string{"machine-1"},
+			SwitchIDs:         []string{"switch-1"},
+		}
+		if mutate != nil {
+			mutate(domain)
+		}
+		return domain
+	}
+	byID := identifier.Identifier{ID: domainID}
 
 	tests := []struct {
-		name        string
-		domains     []operation.NVLDomainTarget
-		inventory   *fakeNVLDomainRackReader
-		want        []operation.RackTarget
-		wantErr     string
-		wantLookups []identifier.Identifier
+		name     string
+		target   operation.NVLDomainTarget
+		domain   *nicoapi.NVLinkDomain
+		getErr   error
+		noReader bool
+		want     []operation.ComponentTarget
+		wantCode codes.Code
+		wantErr  string
 	}{
 		{
-			name: "expands mixed external and legacy IDs and preserves component filters",
-			domains: []operation.NVLDomainTarget{
-				{
-					Identifier:     identifier.Identifier{ExternalID: "rack-01"},
-					ComponentTypes: []devicetypes.ComponentType{devicetypes.ComponentTypeCompute},
-				},
-				{Identifier: identifier.Identifier{ID: domainTwoID}},
-			},
-			inventory: &fakeNVLDomainRackReader{
-				racksByDomain: map[identifier.Identifier][]*rack.Rack{
-					{ExternalID: "rack-01"}: {{Info: deviceinfo.DeviceInfo{ID: rackOneID}}},
-					{ID: domainTwoID}:       {{Info: deviceinfo.DeviceInfo{ID: rackTwoID}}},
-				},
-			},
-			want: []operation.RackTarget{
-				{
-					Identifier:     identifier.Identifier{ID: rackOneID},
-					ComponentTypes: []devicetypes.ComponentType{devicetypes.ComponentTypeCompute},
-				},
-				{Identifier: identifier.Identifier{ID: rackTwoID}},
-			},
-			wantLookups: []identifier.Identifier{{ExternalID: "rack-01"}, {ID: domainTwoID}},
+			name:   "resolves discovered members by external UUID",
+			target: operation.NVLDomainTarget{Identifier: identifier.Identifier{ExternalID: domainID.String()}},
+			domain: discovered(nil),
+			want:   []operation.ComponentTarget{{UUID: computeUUID}, {UUID: switchUUID}},
 		},
 		{
-			name: "reports lookup failure with domain index",
-			domains: []operation.NVLDomainTarget{
-				{Identifier: identifier.Identifier{ID: domainOneID}},
-				{Identifier: identifier.Identifier{ID: domainTwoID}},
-			},
-			inventory: &fakeNVLDomainRackReader{
-				racksByDomain: map[identifier.Identifier][]*rack.Rack{
-					{ID: domainOneID}: {{Info: deviceinfo.DeviceInfo{ID: rackOneID}}},
-				},
-				errorsByDomain: map[identifier.Identifier]error{{ID: domainTwoID}: lookupErr},
-			},
-			wantErr:     "NVLink domain target 1: lookup failed",
-			wantLookups: []identifier.Identifier{{ID: domainOneID}, {ID: domainTwoID}},
+			name:   "applies component type filter",
+			target: operation.NVLDomainTarget{Identifier: byID, ComponentTypes: []devicetypes.ComponentType{devicetypes.ComponentTypeNVSwitch}},
+			domain: discovered(nil),
+			want:   []operation.ComponentTarget{{UUID: switchUUID}},
 		},
 		{
-			name:    "rejects nil rack",
-			domains: []operation.NVLDomainTarget{{Identifier: identifier.Identifier{ID: domainOneID}}},
-			inventory: &fakeNVLDomainRackReader{
-				racksByDomain: map[identifier.Identifier][]*rack.Rack{{ID: domainOneID}: {nil}},
-			},
-			wantErr:     "NVLink domain target 0 rack 0 has no ID",
-			wantLookups: []identifier.Identifier{{ID: domainOneID}},
+			name:     "rejects a name",
+			target:   operation.NVLDomainTarget{Identifier: identifier.Identifier{Name: "domain-a"}},
+			wantCode: codes.InvalidArgument,
 		},
 		{
-			name:    "rejects rack without ID",
-			domains: []operation.NVLDomainTarget{{Identifier: identifier.Identifier{ID: domainOneID}}},
-			inventory: &fakeNVLDomainRackReader{
-				racksByDomain: map[identifier.Identifier][]*rack.Rack{{ID: domainOneID}: {{}}},
-			},
-			wantErr:     "NVLink domain target 0 rack 0 has no ID",
-			wantLookups: []identifier.Identifier{{ID: domainOneID}},
+			name:     "requires the NICo provider",
+			target:   operation.NVLDomainTarget{Identifier: byID},
+			noReader: true,
+			wantCode: codes.Unavailable,
+		},
+		{
+			name:     "preserves Core not found",
+			target:   operation.NVLDomainTarget{Identifier: byID},
+			getErr:   status.Error(codes.NotFound, "no domain"),
+			wantCode: codes.NotFound,
+		},
+		{
+			name:   "rejects a Domain being deleted",
+			target: operation.NVLDomainTarget{Identifier: byID},
+			domain: discovered(func(d *nicoapi.NVLinkDomain) {
+				deleted := time.Now()
+				d.DeletionRequestedAt = &deleted
+			}),
+			wantCode: codes.FailedPrecondition,
+			wantErr:  "is being deleted",
+		},
+		{
+			name:     "rejects an undiscovered member",
+			target:   operation.NVLDomainTarget{Identifier: byID},
+			domain:   discovered(func(d *nicoapi.NVLinkDomain) { d.SwitchIDs = nil }),
+			wantCode: codes.FailedPrecondition,
+			wantErr:  "has 0 of 1 NVSwitch members discovered",
+		},
+		{
+			name:     "rejects a member Flow has not mirrored as that type",
+			target:   operation.NVLDomainTarget{Identifier: byID},
+			domain:   discovered(func(d *nicoapi.NVLinkDomain) { d.SwitchIDs = []string{"switch-2"} }),
+			wantCode: codes.FailedPrecondition,
+			wantErr:  "has 0 of 1 NVSwitch members discovered",
+		},
+		{
+			name:   "rejects an unsupported member type",
+			target: operation.NVLDomainTarget{Identifier: byID},
+			domain: discovered(func(d *nicoapi.NVLinkDomain) {
+				d.Members = append(d.Members, nicoapi.NVLinkDomainMember{ComponentType: "PowerShelf"})
+			}),
+			wantCode: codes.FailedPrecondition,
+			wantErr:  `unsupported member type "PowerShelf"`,
 		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			got, err := ResolveNVLDomainRackTargets(
-				context.Background(),
-				test.inventory,
-				test.domains,
-			)
-			if test.wantErr != "" {
-				require.EqualError(t, err, test.wantErr)
-				require.Nil(t, got)
-			} else {
-				require.NoError(t, err)
-				require.Equal(t, test.want, got)
+			var reader NVLinkDomainReader
+			if !test.noReader {
+				reader = fakeNVLinkDomainReader{domain: test.domain, err: test.getErr}
 			}
-			require.Equal(t, test.wantLookups, test.inventory.lookups)
+			got, err := ResolveNVLDomainComponentTargets(
+				context.Background(),
+				reader,
+				inventory,
+				[]operation.NVLDomainTarget{test.target},
+			)
+			if test.wantCode != codes.OK {
+				require.Error(t, err)
+				require.Equal(t, test.wantCode, status.Code(err), err)
+				require.ErrorContains(t, err, test.wantErr)
+				require.Nil(t, got)
+				return
+			}
+			require.NoError(t, err)
+			require.ElementsMatch(t, test.want, got)
 		})
 	}
 }
 
-type fakeNVLDomainRackReader struct {
-	racksByDomain  map[identifier.Identifier][]*rack.Rack
-	errorsByDomain map[identifier.Identifier]error
-	lookups        []identifier.Identifier
+type fakeNVLinkDomainReader struct {
+	domain *nicoapi.NVLinkDomain
+	err    error
 }
 
-func (f *fakeNVLDomainRackReader) GetRacksForNVLDomain(
-	_ context.Context,
-	domain identifier.Identifier,
-	_ bool,
-) ([]*rack.Rack, error) {
-	f.lookups = append(f.lookups, domain)
-	return f.racksByDomain[domain], f.errorsByDomain[domain]
+func (f fakeNVLinkDomainReader) GetNVLinkDomain(_ context.Context, id uuid.UUID) (*nicoapi.NVLinkDomain, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.domain == nil || f.domain.ID != id {
+		return nil, status.Error(codes.NotFound, "no domain")
+	}
+	return f.domain, nil
+}
+
+type fakeComponentsByExternalID map[string]component.Component
+
+func (f fakeComponentsByExternalID) GetComponentsByExternalIDs(_ context.Context, ids []string) ([]*component.Component, error) {
+	var found []*component.Component
+	for _, id := range ids {
+		if comp, ok := f[id]; ok {
+			found = append(found, &comp)
+		}
+	}
+	return found, nil
 }

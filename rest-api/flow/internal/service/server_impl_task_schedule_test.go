@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 
 	dbmodel "github.com/NVIDIA/infra-controller/rest-api/flow/internal/db/model"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/internal/firmwareauth"
+	"github.com/NVIDIA/infra-controller/rest-api/flow/internal/nicoapi"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/internal/operation"
 	taskschedule "github.com/NVIDIA/infra-controller/rest-api/flow/internal/scheduler/taskschedule"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/internal/secret"
@@ -1306,36 +1308,43 @@ func TestResolveComponentTarget_ExternalID(t *testing.T) {
 	}
 }
 
-func TestResolveNVLDomainScopeMaterializesRackMembership(t *testing.T) {
+func TestResolveNVLDomainScopeMaterializesMembers(t *testing.T) {
 	mgr := newMockManager()
-	domainID := uuid.New()
+	domain := nicoapi.NVLinkDomain{ID: uuid.New()}
 	rackIDs := []uuid.UUID{uuid.New(), uuid.New()}
-	for _, rackID := range rackIDs {
-		mgr.racks[rackID] = &rack.Rack{
-			Info: deviceinfo.DeviceInfo{ID: rackID},
+	var computeIDs []uuid.UUID
+	for i, rackID := range rackIDs {
+		computeID := uuid.New()
+		computeIDs = append(computeIDs, computeID)
+		name := fmt.Sprintf("machine-%d", i)
+		mgr.racks[rackID] = &rack.Rack{Info: deviceinfo.DeviceInfo{ID: rackID}}
+		mgr.components[computeID] = &component.Component{
+			Type: devicetypes.ComponentTypeCompute, Info: deviceinfo.DeviceInfo{ID: computeID}, ComponentID: name, RackID: rackID,
 		}
-		mgr.domainRacks[domainID] = append(mgr.domainRacks[domainID], mgr.racks[rackID])
+		domain.ComputeMachineIDs = append(domain.ComputeMachineIDs, name)
+		domain.Members = append(domain.Members, nicoapi.NVLinkDomainMember{RackIndex: uint32(i), ComponentType: "Compute"})
+	}
+	server := &FlowServerImpl{
+		inventoryManager: mgr,
+		nvLinkDomains:    &fakeNVLinkDomainClient{domains: []nicoapi.NVLinkDomain{domain}},
 	}
 
-	scopes, err := (&FlowServerImpl{inventoryManager: mgr}).resolveNVLDomainScope(
+	scopes, err := server.resolveNVLDomainScope(
 		context.Background(),
-		[]operation.NVLDomainTarget{
-			{
-				Identifier: identifier.Identifier{ID: domainID},
-				ComponentTypes: []devicetypes.ComponentType{
-					devicetypes.ComponentTypeCompute,
-				},
-			},
-		},
+		[]operation.NVLDomainTarget{{Identifier: identifier.Identifier{ID: domain.ID}}},
 	)
 	require.NoError(t, err)
 	require.Len(t, scopes, 2)
-	for index, scope := range scopes {
-		assert.Equal(t, rackIDs[index], scope.RackID)
+	got := map[uuid.UUID][]uuid.UUID{}
+	for _, scope := range scopes {
 		filter, err := dbmodel.UnmarshalComponentFilter(scope.ComponentFilter)
 		require.NoError(t, err)
 		require.NotNil(t, filter)
-		assert.Equal(t, dbmodel.ComponentFilterKindTypes, filter.Kind)
-		assert.Equal(t, []string{"Compute"}, filter.Types)
+		assert.Equal(t, dbmodel.ComponentFilterKindComponents, filter.Kind)
+		got[scope.RackID] = filter.Components
 	}
+	assert.Equal(t, map[uuid.UUID][]uuid.UUID{
+		rackIDs[0]: {computeIDs[0]},
+		rackIDs[1]: {computeIDs[1]},
+	}, got)
 }

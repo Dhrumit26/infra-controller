@@ -1098,85 +1098,6 @@ func (c *grpcClient) FindSwitchNvosPorts(ctx context.Context, switchIds []string
 	return result, nil
 }
 
-// GetObservedNVLinkDomainMemberships returns valid rack/domain observations
-// from a complete snapshot of Core's active switches. FindSwitchIds excludes
-// deleted switches by default; the details response must include every
-// requested switch so callers can safely reconcile omitted memberships.
-func (c *grpcClient) GetObservedNVLinkDomainMemberships(ctx context.Context) ([]NVLinkDomainMembership, error) {
-	idsCtx, idsCancel := context.WithTimeout(ctx, c.grpcTimeout)
-	idsResponse, err := c.gclient.FindSwitchIds(idsCtx, &corev1.SwitchSearchFilter{})
-	idsCancel()
-	if err != nil {
-		return nil, fmt.Errorf("FindSwitchIds for NVLink domain topology: %w", err)
-	}
-
-	switchIDs := idsResponse.GetIds()
-	if len(switchIDs) == 0 {
-		return []NVLinkDomainMembership{}, nil
-	}
-
-	detailsCtx, detailsCancel := context.WithTimeout(ctx, c.grpcTimeout)
-	defer detailsCancel()
-	request := &corev1.SwitchesByIdsRequest{
-		SwitchIds: switchIDs,
-	}
-	memberships := make([]NVLinkDomainMembership, 0, len(switchIDs))
-	if err := c.gclient.visitSwitchBatches(detailsCtx, request, func(batch []*corev1.Switch) error {
-		projected, err := nvLinkDomainMembershipsFromSwitches(nil, batch)
-		if err != nil {
-			return err
-		}
-		memberships = append(memberships, projected...)
-		return nil
-	}); err != nil {
-		return nil, fmt.Errorf("FindSwitchesByIds for NVLink domain topology: %w", err)
-	}
-
-	return memberships, nil
-}
-
-func nvLinkDomainMembershipsFromSwitches(
-	switchIDs []*corev1.SwitchId,
-	switches []*corev1.Switch,
-) ([]NVLinkDomainMembership, error) {
-	requested := make(map[string]struct{}, len(switchIDs))
-	for _, id := range switchIDs {
-		value := id.GetId()
-		if value != "" {
-			requested[value] = struct{}{}
-		}
-	}
-
-	seen := make(map[string]struct{}, len(switches))
-	memberships := make([]NVLinkDomainMembership, 0, len(switches))
-	for _, sw := range switches {
-		switchID := sw.GetId().GetId()
-		if switchID == "" {
-			continue
-		}
-		seen[switchID] = struct{}{}
-
-		domainID := sw.GetNvlinkDomainUuid().GetValue()
-		rackID := sw.GetRackId().GetId()
-		if domainID == "" || rackID == "" {
-			continue
-		}
-		memberships = append(memberships, NVLinkDomainMembership{
-			DomainID: domainID,
-			RackID:   rackID,
-		})
-	}
-
-	for switchID := range requested {
-		_, ok := seen[switchID]
-		if !ok {
-			return nil, fmt.Errorf("FindSwitchesByIds omitted active switch %s", switchID)
-		}
-	}
-
-	return memberships, nil
-}
-
 // FindPowerShelfRackIDs returns the rack assignment of each given power shelf.
 func (c *grpcClient) FindPowerShelfRackIDs(ctx context.Context, shelfIds []string) (map[string]string, error) {
 	if len(shelfIds) == 0 {
@@ -1304,31 +1225,6 @@ func (c *grpcClient) FindRackHealthReports(ctx context.Context, rackIds []string
 		return nil, fmt.Errorf("FindRacksByIds: %w", err)
 	}
 	return result, nil
-}
-
-// FindRackGroupIDs reads the identity chosen at expected-rack creation from actual racks.
-// The timeout covers the complete batch sequence, not each individual batch.
-func (c *grpcClient) FindRackGroupIDs(ctx context.Context, rackIDs []string) (map[string]string, error) {
-	if len(rackIDs) == 0 {
-		return nil, nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, c.grpcTimeout)
-	defer cancel()
-	req := &corev1.RacksByIdsRequest{}
-	for _, id := range rackIDs {
-		req.RackIds = append(req.RackIds, &corev1.RackId{Id: id})
-	}
-	groups := make(map[string]string, len(rackIDs))
-	err := c.gclient.visitRackBatchesAllowPartial(ctx, req, func(batch []*corev1.Rack) error {
-		for _, rack := range batch {
-			groups[rack.GetId().GetId()] = rack.GetRackGroupId().GetId()
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("read rack groups: %w", err)
-	}
-	return groups, nil
 }
 
 // GetMachinePositionInfo returns position information for the given machine IDs
@@ -2132,7 +2028,7 @@ func (c *grpcClient) SetRackHostMachineIDs(rackID string, machineIDs []string) {
 	panic("Not a unit test")
 }
 
-func (c *grpcClient) SetObservedNVLinkDomainMemberships(memberships []NVLinkDomainMembership) {
+func (c *grpcClient) SetNVLinkDomains(domains []NVLinkDomain) {
 	panic("Not a unit test")
 }
 

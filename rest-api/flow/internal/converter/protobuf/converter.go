@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	dbquery "github.com/NVIDIA/infra-controller/rest-api/flow/internal/db/query"
+	"github.com/NVIDIA/infra-controller/rest-api/flow/internal/nicoapi"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/internal/operation"
 	taskcommon "github.com/NVIDIA/infra-controller/rest-api/flow/internal/task/common"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/internal/task/operationrules"
@@ -849,41 +850,39 @@ func ComponentOperationStatusTo(s *types.ComponentOperationStatus) *pb.Component
 	}
 }
 
-// NVLinkDomainFromInventory exposes group identity while aggregating its member racks.
-func NVLinkDomainFromInventory(domain *nvldomain.NVLDomain, racks []*rack.Rack) *pb.NVLinkDomain {
-	d := &pb.NVLinkDomain{Id: domain.Identifier.ExternalID, RackGroupId: domain.Identifier.ExternalID, Name: domain.Name()}
-	if domain.NMXCClusterID != nil {
-		clusterID := domain.NMXCClusterID.String()
-		d.NmxcClusterId = &clusterID
+// NVLinkDomainTo converts a Core NVLink Domain and the Flow components of its
+// discovered members. The operation status aggregates those components'
+// phases; the components themselves are returned only when requested.
+func NVLinkDomainTo(domain *nicoapi.NVLinkDomain, components []*component.Component, withComponents bool) *pb.NVLinkDomain {
+	d := &pb.NVLinkDomain{
+		Id:             domain.ID.String(),
+		RackGroupId:    domain.RackGroupID,
+		Members:        make([]*pb.NVLinkDomainMember, 0, len(domain.Members)),
+		LifecycleState: domain.LifecycleState,
+		LifecycleError: domain.LifecycleError,
 	}
-	statuses := make([]*types.ComponentOperationStatus, 0, len(racks))
-	for i, rack := range racks {
-		projected := RackTo(rack)
-		topology := rackTopology(projected.GetRackProfileId())
-		if i == 0 {
-			d.Topology = topology
-		} else if topology == nil || d.GetTopology() != *topology {
-			d.Topology = nil
+	if domain.Name != nil {
+		d.Name = *domain.Name
+	}
+	for _, member := range domain.Members {
+		d.Members = append(d.Members, &pb.NVLinkDomainMember{
+			RackIndex:     member.RackIndex,
+			SlotIndex:     member.SlotIndex,
+			ComponentType: member.ComponentType,
+		})
+	}
+	if domain.DeletionRequestedAt != nil {
+		d.DeletionRequestedAt = timestamppb.New(*domain.DeletionRequestedAt)
+	}
+	statuses := make([]*types.ComponentOperationStatus, 0, len(components))
+	for _, comp := range components {
+		statuses = append(statuses, comp.Status)
+		if withComponents {
+			d.Components = append(d.Components, ComponentTo(comp))
 		}
-		d.Components = append(d.Components, projected.Components...)
-		statuses = append(statuses, &types.ComponentOperationStatus{Phase: rack.OperationStatus})
 	}
 	d.OperationStatus = PhaseTo(types.AggregateComponentOperationStatus(statuses))
 	return d
-}
-
-func rackTopology(profile string) *string {
-	profile = strings.TrimSuffix(profile, "_NO_POWERSHELF")
-	for _, suffix := range []string{"_WIWYNN", "_LENOVO", "_SMC", "_NVIDIA"} {
-		if strings.HasSuffix(profile, suffix) {
-			topology := strings.TrimSuffix(profile, suffix)
-			if topology != "" {
-				return &topology
-			}
-			break
-		}
-	}
-	return nil
 }
 
 // RackTo converts an internal Rack to a protobuf Rack.

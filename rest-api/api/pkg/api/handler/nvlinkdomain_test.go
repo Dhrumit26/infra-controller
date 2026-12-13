@@ -21,8 +21,10 @@ import (
 	temporalEnums "go.temporal.io/api/enums/v1"
 	tclient "go.temporal.io/sdk/client"
 	tmocks "go.temporal.io/sdk/mocks"
+	tp "go.temporal.io/sdk/temporal"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/NVIDIA/infra-controller/rest-api/api/pkg/api/handler/util/common"
 	"github.com/NVIDIA/infra-controller/rest-api/api/pkg/api/model"
@@ -32,6 +34,7 @@ import (
 	cdb "github.com/NVIDIA/infra-controller/rest-api/db/pkg/db"
 	cdbm "github.com/NVIDIA/infra-controller/rest-api/db/pkg/db/model"
 	flowv1 "github.com/NVIDIA/infra-controller/rest-api/proto/flow/gen/v1"
+	swe "github.com/NVIDIA/infra-controller/rest-api/site-workflow/pkg/error"
 )
 
 func TestGetNVLinkDomainHandler_Handle(t *testing.T) {
@@ -182,6 +185,57 @@ func testNVLinkDomainRead(t *testing.T, list bool) {
 	assert.NotEmpty(t, workflowIDs[false])
 	assert.NotEmpty(t, workflowIDs[true])
 	assert.NotEqual(t, workflowIDs[false], workflowIDs[true])
+}
+
+func TestDeleteNVLinkDomainHandler_Handle(t *testing.T) {
+	fixture := newNVLinkDomainHandlerTestFixture(t)
+	domainID := uuid.NewString()
+	for _, tc := range []struct {
+		name      string
+		id        string
+		tenant    bool
+		flowError error
+		status    int
+	}{
+		{name: "accepted", id: domainID, status: http.StatusAccepted},
+		{name: "not a UUID", id: "group-01", status: http.StatusBadRequest},
+		{name: "tenant forbidden", id: domainID, tenant: true, status: http.StatusForbidden},
+		{
+			name: "Core not found", id: domainID, status: http.StatusNotFound,
+			flowError: tp.NewNonRetryableApplicationError("domain not found", swe.ErrTypeNICoObjectNotFound, nil),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			user := fixture.providerUser
+			if tc.tenant {
+				user = fixture.tenantUser
+			}
+			var captured *capturedNVLinkDomainProxyCall
+			switch {
+			case tc.flowError != nil:
+				captured = fixture.installFlowError(t, tc.flowError)
+			case tc.status == http.StatusAccepted:
+				run := &tmocks.WorkflowRun{}
+				testFlowProxyReply(t, run, &emptypb.Empty{})
+				captured = fixture.installFlowRun(t, run)
+			}
+			c, rec := fixture.echoContext(t, "/?siteId="+fixture.site.ID.String(), "", user, tc.id)
+			c.Request().Method = http.MethodDelete
+
+			require.NoError(t, NewDeleteNVLinkDomainHandler(fixture.dbSession, fixture.scp).Handle(c))
+			require.Equal(t, tc.status, rec.Code, rec.Body.String())
+			if captured == nil {
+				return
+			}
+			assert.Equal(t, flowv1.Flow_DeleteNVLinkDomain_FullMethodName, captured.request.FullMethod)
+			var req flowv1.DeleteNVLinkDomainRequest
+			require.NoError(t, protojson.Unmarshal(captured.request.RequestJSON, &req))
+			assert.Equal(t, domainID, req.GetId())
+			if tc.status == http.StatusAccepted {
+				assert.JSONEq(t, `{"message":"`+model.DeletionRequestAcceptedMessage+`"}`, rec.Body.String())
+			}
+		})
+	}
 }
 
 type nvLinkDomainHandlerTestFixture struct {

@@ -47,6 +47,7 @@
   - [DeleteComponentResponse](#v1-DeleteComponentResponse)
   - [DeleteEventRuleBindingRequest](#v1-DeleteEventRuleBindingRequest)
   - [DeleteEventRuleRequest](#v1-DeleteEventRuleRequest)
+  - [DeleteNVLinkDomainRequest](#v1-DeleteNVLinkDomainRequest)
   - [DeleteOperationRuleRequest](#v1-DeleteOperationRuleRequest)
   - [DeleteRackRequest](#v1-DeleteRackRequest)
   - [DeleteRackResponse](#v1-DeleteRackResponse)
@@ -152,6 +153,7 @@
   - [NVLDomainTarget](#v1-NVLDomainTarget)
   - [NVLDomainTargets](#v1-NVLDomainTargets)
   - [NVLinkDomain](#v1-NVLinkDomain)
+  - [NVLinkDomainMember](#v1-NVLinkDomainMember)
   - [OperationKind](#v1-OperationKind)
   - [OperationRule](#v1-OperationRule)
   - [OperationRun](#v1-OperationRun)
@@ -762,6 +764,14 @@ DeleteComponent - soft-delete a single component by UUID
 | ----- | ---- | ----- | ----------- |
 | rule_id | [UUID](#v1-UUID) |  |  |
 
+<a name="v1-DeleteNVLinkDomainRequest"></a>
+
+### DeleteNVLinkDomainRequest
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| id | [string](#string) |  | Core domain UUID. |
+
 <a name="v1-DeleteOperationRuleRequest"></a>
 
 ### DeleteOperationRuleRequest
@@ -1344,7 +1354,7 @@ GetComponents - retrieves components from local database
 | info | [StringQueryInfo](#v1-StringQueryInfo) |  |  |
 | with_components | [bool](#bool) |  |  |
 | pagination | [Pagination](#v1-Pagination) | optional |  |
-| order_by | [string](#string) |  | NAME_ASC (default) or NAME_DESC. Equal names retain a stable inventory order. |
+| order_by | [string](#string) |  | NAME_ASC (default) or NAME_DESC. Equal names are ordered by domain ID. |
 
 <a name="v1-GetListOfNVLinkDomainsResponse"></a>
 
@@ -1858,14 +1868,14 @@ every Task is returned subject to pagination.
 
 ### NVLDomainTarget
 
-NVLDomainTarget identifies an NVLink domain and optionally filters the
-components selected from every rack currently belonging to that domain.
+NVLDomainTarget identifies a Core NVLink domain and optionally filters the
+components at its discovered members.
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
-| id | [UUID](#v1-UUID) |  | NVLink domain UUID |
-| name | [string](#string) |  | NVLink domain name |
-| external_id | [string](#string) |  |  |
+| id | [UUID](#v1-UUID) |  | Core NVLink domain UUID |
+| name | [string](#string) |  | Unsupported: Core domain names are not unique |
+| external_id | [string](#string) |  | Core NVLink domain UUID as a string |
 | component_types | [ComponentType](#v1-ComponentType) | repeated | Optional: filter by component type. Omit (or send an empty list) to include all component types in the domain. |
 
 <a name="v1-NVLDomainTargets"></a>
@@ -1882,15 +1892,33 @@ NVLDomainTargets contains one or more NVLink domain targets.
 
 ### NVLinkDomain
 
+NVLinkDomain is a Core-owned NVLink domain, read from Core on each request.
+
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
-| id | [string](#string) |  |  |
+| id | [string](#string) |  | Core domain UUID. |
 | name | [string](#string) |  |  |
 | topology | [string](#string) | optional |  |
-| operation_status | [Phase](#v1-Phase) |  |  |
-| components | [Component](#v1-Component) | repeated |  |
+| operation_status | [Phase](#v1-Phase) |  | Aggregated from the member components&#39; phases. |
+| components | [Component](#v1-Component) | repeated | Flow components at the discovered members; populated only when requested. |
 | nmxc_cluster_id | [string](#string) | optional |  |
-| rack_group_id | [string](#string) |  | Same value as id: the domain&#39;s external ID. |
+| rack_group_id | [string](#string) |  |  |
+| members | [NVLinkDomainMember](#v1-NVLinkDomainMember) | repeated | Declared tray positions, ordered by rack index, slot index and component type. |
+| lifecycle_state | [string](#string) | optional | Core lifecycle state, such as &#34;ready&#34;; absent before Core initializes it. |
+| lifecycle_error | [string](#string) | optional | Core lifecycle error; absent when the last controller run did not fail. |
+| deletion_requested_at | [google.protobuf.Timestamp](https://protobuf.dev/reference/protobuf/google.protobuf/) | optional | When Core accepted deletion; absent unless deletion is in progress. |
+
+<a name="v1-NVLinkDomainMember"></a>
+
+### NVLinkDomainMember
+
+NVLinkDomainMember is a declared tray position in the domain&#39;s rack group.
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| rack_index | [uint32](#uint32) |  | Zero-based position in the rack group&#39;s racks. |
+| slot_index | [uint32](#uint32) |  |  |
+| component_type | [string](#string) |  | Core component type: Compute or Switch. |
 
 <a name="v1-OperationKind"></a>
 
@@ -3771,6 +3799,7 @@ Task kinds include rack lifecycle work not represented by OperationType.
 | GetRacksForNVLDomain | [GetRacksForNVLDomainRequest](#v1-GetRacksForNVLDomainRequest) | [GetRacksForNVLDomainResponse](#v1-GetRacksForNVLDomainResponse) |  |
 | GetNVLinkDomain | [GetNVLinkDomainRequest](#v1-GetNVLinkDomainRequest) | [GetNVLinkDomainResponse](#v1-GetNVLinkDomainResponse) |  |
 | GetListOfNVLinkDomains | [GetListOfNVLinkDomainsRequest](#v1-GetListOfNVLinkDomainsRequest) | [GetListOfNVLinkDomainsResponse](#v1-GetListOfNVLinkDomainsResponse) |  |
+| DeleteNVLinkDomain | [DeleteNVLinkDomainRequest](#v1-DeleteNVLinkDomainRequest) | [.google.protobuf.Empty](https://protobuf.dev/reference/protobuf/google.protobuf/) | Requests deletion of a Core-owned domain from Core. The domain stays listed, with deletion_requested_at set, until Core completes removal. |
 | ListTasks | [ListTasksRequest](#v1-ListTasksRequest) | [ListTasksResponse](#v1-ListTasksResponse) | Tasks |
 | GetTasksByIDs | [GetTasksByIDsRequest](#v1-GetTasksByIDsRequest) | [GetTasksByIDsResponse](#v1-GetTasksByIDsResponse) |  |
 | CancelTask | [CancelTaskRequest](#v1-CancelTaskRequest) | [CancelTaskResponse](#v1-CancelTaskResponse) |  |

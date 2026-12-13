@@ -169,6 +169,75 @@ func (gndh GetNVLinkDomainHandler) Handle(c echo.Context) error {
 	return c.JSON(http.StatusOK, apiDomain)
 }
 
+// DeleteNVLinkDomainHandler is the API Handler for deleting an NVLink Domain
+type DeleteNVLinkDomainHandler struct {
+	dbSession *cdb.Session
+	scp       *sc.ClientPool
+}
+
+// NewDeleteNVLinkDomainHandler initializes and returns a new handler for deleting an NVLink Domain
+func NewDeleteNVLinkDomainHandler(dbSession *cdb.Session, scp *sc.ClientPool) DeleteNVLinkDomainHandler {
+	return DeleteNVLinkDomainHandler{
+		dbSession: dbSession,
+		scp:       scp,
+	}
+}
+
+// Handle godoc
+// @Summary Delete an NVLink Domain
+// @Description Ask NICo Core to delete an NVLink Domain. The Domain is still returned, with deletionRequestedAt set, until deletion completes.
+// @Tags Domain
+// @Accept json
+// @Produce json
+// @Security ApiKeyAuth
+// @Param org path string true "Name of NGC organization"
+// @Param id path string true "ID of NVLink Domain"
+// @Param siteId query string true "ID of the Site"
+// @Success 202 {object} model.APIMessageResponse
+// @Router /v2/org/{org}/nico/domain/nvlink/{id} [delete]
+func (dndh DeleteNVLinkDomainHandler) Handle(c echo.Context) error {
+	org, dbUser, ctx, logger, handlerSpan := common.SetupHandler("NVLinkDomain", "Delete", c)
+	if handlerSpan != nil {
+		defer handlerSpan.End()
+	}
+
+	domainID := c.Param("id")
+	cotel.SetAttribute(handlerSpan, attribute.String("domain_id", domainID))
+	if _, err := uuid.Parse(domainID); err != nil {
+		return cutil.NewAPIErrorResponse(c, http.StatusBadRequest, "Invalid NVLink Domain ID specified in URL", nil)
+	}
+
+	var apiRequest model.APINVLinkDomainDeleteRequest
+	if err := common.ValidateKnownQueryParams(c.QueryParams(), apiRequest); err != nil {
+		return cutil.NewAPIErrorResponse(c, http.StatusBadRequest, err.Error(), nil)
+	}
+	if err := c.Bind(&apiRequest); err != nil {
+		return cutil.NewAPIErrorResponse(c, http.StatusBadRequest, "Failed to parse request data", nil)
+	}
+	if err := apiRequest.Validate(); err != nil {
+		return cutil.NewAPIErrorResponse(c, http.StatusBadRequest, err.Error(), nil)
+	}
+
+	site, stc, apiErr := prepareTaskRuleHandler(c, dndh.dbSession, dndh.scp, dbUser, org, apiRequest.SiteID, logger, ctx)
+	if apiErr != nil {
+		return cutil.NewAPIErrorResponse(c, apiErr.Code, apiErr.Message, apiErr.Data)
+	}
+
+	proxyErr := common.ProxyFlowGRPC(
+		ctx, logger, stc,
+		flowv1.Flow_DeleteNVLinkDomain_FullMethodName,
+		&flowv1.DeleteNVLinkDomainRequest{Id: domainID}, nil,
+		fmt.Sprintf("nvlink-domain-delete-%s-%s", site.ID, domainID), temporalEnums.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING,
+	)
+	if proxyErr != nil {
+		return cutil.NewAPIErrorResponse(c, proxyErr.Code, proxyErr.Message, nil)
+	}
+
+	logger.Info().Msg("finishing API handler")
+
+	return c.JSON(http.StatusAccepted, model.NewAPIDeletionAcceptedResponse())
+}
+
 // GetAllNVLinkDomainHandler is the API Handler for getting all NVLink Domains
 type GetAllNVLinkDomainHandler struct {
 	dbSession *cdb.Session

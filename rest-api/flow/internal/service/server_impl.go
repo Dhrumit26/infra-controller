@@ -10,9 +10,11 @@ package service
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -26,6 +28,7 @@ import (
 	"github.com/NVIDIA/infra-controller/rest-api/flow/internal/firmwareauth"
 	inventorymanager "github.com/NVIDIA/infra-controller/rest-api/flow/internal/inventory/manager"
 	inventoryresolver "github.com/NVIDIA/infra-controller/rest-api/flow/internal/inventory/resolver"
+	"github.com/NVIDIA/infra-controller/rest-api/flow/internal/nicoapi"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/internal/operation"
 	operationrunmanager "github.com/NVIDIA/infra-controller/rest-api/flow/internal/operationrun/manager"
 	taskschedule "github.com/NVIDIA/infra-controller/rest-api/flow/internal/scheduler/taskschedule"
@@ -39,7 +42,6 @@ import (
 	identifier "github.com/NVIDIA/infra-controller/rest-api/flow/pkg/common/Identifier"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/pkg/common/devicetypes"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/pkg/inventoryobjects/component"
-	"github.com/NVIDIA/infra-controller/rest-api/flow/pkg/inventoryobjects/nvldomain"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/pkg/inventoryobjects/rack"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/pkg/metadata"
 	pb "github.com/NVIDIA/infra-controller/rest-api/flow/pkg/proto/v1"
@@ -51,6 +53,7 @@ import (
 type FlowServerImpl struct {
 	firmwareReader             componentFirmwareReader     // Shared NICo client for passive firmware details
 	powerReader                componentPowerReader        // Shared NICo client for passive power details
+	nvLinkDomains              nvLinkDomainClient          // Shared NICo client for Core NVLink Domains
 	inventoryManager           inventorymanager.Manager    // Business logic manager for inventory operations
 	taskManager                taskmanager.Manager         // Task manager for orchestrating task lifecycle
 	taskStore                  taskstore.Store             // Task store for task queries
@@ -71,7 +74,7 @@ type FlowServerImpl struct {
 //   - taskManager: The Task manager for orchestrating task lifecycle
 //   - taskStore: The task store for task queries
 //   - operationRunManager: The operation-run manager for planning and persisting operation runs
-//   - coreReader: Shared passive Core reader, or nil when the NICo provider is absent
+//   - core: Shared Core client, or nil when the NICo provider is absent
 //
 // Returns:
 //   - *FlowServerImpl: A new server implementation instance
@@ -85,7 +88,7 @@ func newServerImplementation(
 	operationRunManager operationrunmanager.Manager,
 	eventRuleManager eventRuleManager,
 	dataCipher *secret.Cipher,
-	coreReader componentDetailsReader,
+	core coreClient,
 ) (*FlowServerImpl, error) {
 	return &FlowServerImpl{
 		inventoryManager:       inventoryManager,
@@ -96,8 +99,9 @@ func newServerImplementation(
 		operationRunManager:    operationRunManager,
 		eventRuleManager:       eventRuleManager,
 		dataCipher:             dataCipher,
-		powerReader:            coreReader,
-		firmwareReader:         coreReader,
+		powerReader:            core,
+		firmwareReader:         core,
+		nvLinkDomains:          core,
 		conflictResolver:       conflict.NewResolver(taskStore),
 	}, nil
 }
@@ -171,29 +175,34 @@ func (rs *FlowServerImpl) GetRackInfoByID(
 	return &pb.GetRackInfoResponse{Rack: result}, nil
 }
 
-// GetNVLinkDomain retrieves domain inventory by external ID.
+// GetNVLinkDomain reads one NVLink Domain from Core, which owns it.
 func (rs *FlowServerImpl) GetNVLinkDomain(ctx context.Context, req *pb.GetNVLinkDomainRequest) (*pb.GetNVLinkDomainResponse, error) {
-	if strings.TrimSpace(req.GetId()) == "" {
-		return nil, status.Error(codes.InvalidArgument, "domain identifier is required")
-	}
-	domain, err := rs.inventoryManager.GetNVLDomain(ctx, identifier.Identifier{ExternalID: req.GetId()})
+	id, err := inventoryresolver.NVLinkDomainID(identifier.Identifier{ExternalID: req.GetId()})
 	if err != nil {
 		return nil, err
 	}
-	racks, err := rs.inventoryManager.GetRacksForNVLDomain(ctx, identifier.Identifier{ID: domain.ID()}, req.GetWithComponents())
+	if rs.nvLinkDomains == nil {
+		return nil, errNVLinkDomainsUnavailable
+	}
+	domain, err := rs.nvLinkDomains.GetNVLinkDomain(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	return &pb.GetNVLinkDomainResponse{Domain: protobuf.NVLinkDomainFromInventory(domain, racks)}, nil
+	result, err := rs.nvLinkDomainTo(ctx, domain, req.GetWithComponents())
+	if err != nil {
+		return nil, err
+	}
+	return &pb.GetNVLinkDomainResponse{Domain: result}, nil
 }
 
-// GetListOfNVLinkDomains retrieves paginated domain inventory.
+// GetListOfNVLinkDomains lists NVLink Domains from Core, filtered by name and
+// ordered by name, then ID.
 func (rs *FlowServerImpl) GetListOfNVLinkDomains(ctx context.Context, req *pb.GetListOfNVLinkDomainsRequest) (*pb.GetListOfNVLinkDomainsResponse, error) {
-	direction := "ASC"
+	descending := false
 	switch req.GetOrderBy() {
 	case "", "NAME_ASC":
 	case "NAME_DESC":
-		direction = "DESC"
+		descending = true
 	default:
 		return nil, status.Error(codes.InvalidArgument, "order_by must be NAME_ASC or NAME_DESC")
 	}
@@ -201,27 +210,108 @@ func (rs *FlowServerImpl) GetListOfNVLinkDomains(ctx context.Context, req *pb.Ge
 	if err := page.Validate(); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	info := dbquery.StringQueryInfo{}
-	if req.GetInfo() != nil {
-		info = *protobuf.StringQueryInfoFrom(req.GetInfo())
+	if rs.nvLinkDomains == nil {
+		return nil, errNVLinkDomainsUnavailable
 	}
-	rows, total, err := rs.inventoryManager.GetListOfNVLDomains(ctx, info, page, nvldomain.ListOptions{ExternalOnly: true, Descending: direction == "DESC"})
+	all, err := rs.nvLinkDomains.GetNVLinkDomains(ctx)
 	if err != nil {
 		return nil, err
 	}
-	domains := make([]*pb.NVLinkDomain, 0, len(rows))
-	domainIDs := make([]uuid.UUID, 0, len(rows))
-	for _, domain := range rows {
-		domainIDs = append(domainIDs, domain.ID())
+	matched := make([]nicoapi.NVLinkDomain, 0, len(all))
+	for _, domain := range all {
+		if nvLinkDomainNameMatches(req.GetInfo(), domain.Name) {
+			matched = append(matched, domain)
+		}
 	}
-	members, err := rs.inventoryManager.GetRacksForNVLDomains(ctx, domainIDs, req.GetWithComponents())
+	slices.SortFunc(matched, func(a, b nicoapi.NVLinkDomain) int {
+		order := cmp.Compare(nvLinkDomainName(a.Name), nvLinkDomainName(b.Name))
+		if descending {
+			order = -order
+		}
+		if order != 0 {
+			return order
+		}
+		return cmp.Compare(a.ID.String(), b.ID.String())
+	})
+	total := len(matched)
+	start := min(page.Offset, total)
+	matched = matched[start:min(start+page.Limit, total)]
+	domains := make([]*pb.NVLinkDomain, 0, len(matched))
+	for i := range matched {
+		result, err := rs.nvLinkDomainTo(ctx, &matched[i], req.GetWithComponents())
+		if err != nil {
+			return nil, err
+		}
+		domains = append(domains, result)
+	}
+	return &pb.GetListOfNVLinkDomainsResponse{Domains: domains, Total: int32(total)}, nil
+}
+
+// DeleteNVLinkDomain asks Core to delete an NVLink Domain. Core keeps
+// reporting the Domain, with its deletion time, until removal completes.
+func (rs *FlowServerImpl) DeleteNVLinkDomain(ctx context.Context, req *pb.DeleteNVLinkDomainRequest) (*emptypb.Empty, error) {
+	id, err := inventoryresolver.NVLinkDomainID(identifier.Identifier{ExternalID: req.GetId()})
 	if err != nil {
 		return nil, err
 	}
-	for _, domain := range rows {
-		domains = append(domains, protobuf.NVLinkDomainFromInventory(domain, members[domain.ID()]))
+	if rs.nvLinkDomains == nil {
+		return nil, errNVLinkDomainsUnavailable
 	}
-	return &pb.GetListOfNVLinkDomainsResponse{Domains: domains, Total: total}, nil
+	if err := rs.nvLinkDomains.DeleteNVLinkDomain(ctx, id); err != nil {
+		return nil, err
+	}
+	return &emptypb.Empty{}, nil
+}
+
+var errNVLinkDomainsUnavailable = status.Error(codes.Unavailable, "NVLink domains require the NICo provider")
+
+// nvLinkDomainTo adds the Flow components of a Domain's discovered members.
+func (rs *FlowServerImpl) nvLinkDomainTo(ctx context.Context, domain *nicoapi.NVLinkDomain, withComponents bool) (*pb.NVLinkDomain, error) {
+	components, err := inventoryresolver.NVLinkDomainComponents(ctx, rs.inventoryManager, domain)
+	if err != nil {
+		return nil, err
+	}
+	result := protobuf.NVLinkDomainTo(domain, components, withComponents)
+	if withComponents {
+		if err := rs.populateTaskDerivedFields(ctx, nil, result.GetComponents()); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+// nvLinkDomainName treats an absent Domain name as empty.
+func nvLinkDomainName(name *string) string {
+	if name == nil {
+		return ""
+	}
+	return *name
+}
+
+// nvLinkDomainNameMatches applies a name filter: exact names, or substrings
+// when the filter is a wildcard. Several patterns match any one with UseOr, or
+// else all of them.
+func nvLinkDomainNameMatches(info *pb.StringQueryInfo, name *string) bool {
+	patterns := info.GetPatterns()
+	if len(patterns) == 0 {
+		return true
+	}
+	value := nvLinkDomainName(name)
+	matches := func(pattern string) bool {
+		if info.GetIsWildcard() {
+			return strings.Contains(value, strings.Trim(pattern, "%"))
+		}
+		return value == pattern
+	}
+	if info.GetUseOr() || !info.GetIsWildcard() {
+		return slices.ContainsFunc(patterns, matches)
+	}
+	for _, pattern := range patterns {
+		if !matches(pattern) {
+			return false
+		}
+	}
+	return true
 }
 
 func externalRackIdentifier(rawID string) identifier.Identifier {
@@ -2308,23 +2398,17 @@ func (rs *FlowServerImpl) extractComponentsFromTargetSpec(
 		components = append(components, resolved...)
 	}
 
-	domainRackTargets, err := inventoryresolver.ResolveNVLDomainRackTargets(
+	domainComponentTargets, err := inventoryresolver.ResolveNVLDomainComponentTargets(
 		ctx,
+		rs.nvLinkDomains,
 		rs.inventoryManager,
 		spec.NVLDomains,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve NVLink domain targets: %w", err)
 	}
-	for _, rackTarget := range domainRackTargets {
-		resolved, err := rs.resolveRackTarget(ctx, rackTarget)
-		if err != nil {
-			return nil, err
-		}
-		components = append(components, resolved...)
-	}
 
-	for _, ct := range spec.Components {
+	for _, ct := range append(slices.Clone(spec.Components), domainComponentTargets...) {
 		resolved, err := rs.fetchComponentTarget(ctx, ct)
 		if err != nil {
 			return nil, err

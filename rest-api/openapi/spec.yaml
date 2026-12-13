@@ -264,7 +264,7 @@ tags:
       Rack is a physical enclosure that contains a number of Machines. Racks are the physical building blocks of a Site.
   - name: Domain
     description: |-
-      Domain endpoints expose fabric inventory and operations by domain type. The `nvlink` subpath provides NVLink Domain detail and list reads, power control, and firmware updates.
+      Domain endpoints expose fabric inventory and operations by domain type. The `nvlink` subpath provides NVLink Domain detail and list reads, deletion, power control, and firmware updates. NICo Core owns NVLink Domains. A Domain operation targets the trays at the Domain's declared members and fails when any member is not yet discovered or is being deleted.
   - name: DNS Domain
     description: |-
       A DNS Domain is a DNS zone on a Site. NICo Core owns DNS Domains; these endpoints pass requests through to Core and keep no copy.
@@ -14936,7 +14936,7 @@ paths:
             default: 20
         - name: orderBy
           in: query
-          description: Order by name; immutable Rack UUID ascending breaks ties.
+          description: Order by name. Domain names are not unique; Domain ID ascending breaks ties.
           schema:
             type: string
             enum: [NAME_ASC, NAME_DESC]
@@ -14975,7 +14975,7 @@ paths:
       - name: id
         in: path
         required: true
-        description: Case-sensitive NVLink Domain ID
+        description: NICo Core NVLink Domain UUID
         schema:
           type: string
           minLength: 1
@@ -15008,6 +15008,41 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/NVLinkDomain'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '412':
+          description: Site does not have NICo Flow enabled.
+          $ref: '#/components/responses/GenericHttpError'
+        '504':
+          $ref: '#/components/responses/GatewayTimeoutError'
+    delete:
+      summary: Delete an NVLink Domain
+      operationId: delete-nvlink-domain
+      description: |-
+        Ask NICo Core to delete an NVLink Domain at a Flow-enabled Site. Requires an Infrastructure Provider and the PROVIDER_ADMIN role.
+
+        Deletion is asynchronous. Until it completes, the Domain is still returned with `deletionRequestedAt` set, and operations that target it fail.
+      tags:
+        - Domain
+      parameters:
+        - name: siteId
+          in: query
+          required: true
+          description: ID of the Site
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '202':
+          description: Deletion request was accepted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
         '400':
           $ref: '#/components/responses/ValidationError'
         '403':
@@ -21323,7 +21358,7 @@ paths:
         - name: id
           in: path
           required: true
-          description: Domain ID returned by GET /domain/nvlink, identifying the Flow inventory Domain. This is distinct from a Core nvlink-domain CLI declaration UUID.
+          description: NICo Core NVLink Domain UUID, as returned by GET /domain/nvlink.
           schema: {type: string}
       requestBody:
         required: true
@@ -31185,7 +31220,7 @@ components:
     NVLinkDomain:
       title: NVLinkDomain
       type: object
-      description: NVLink Domain inventory and its components.
+      description: NVLink Domain declared in NICo Core, with the Flow components of its discovered members.
       required:
         - id
         - rackGroupId
@@ -31197,36 +31232,84 @@ components:
       properties:
         id:
           type: string
-          description: Case-sensitive Domain external ID, equal to its rack group ID.
+          format: uuid
+          description: NICo Core NVLink Domain UUID.
         rackGroupId:
           type: string
-          description: Rack group ID, identical to id.
+          description: ID of the Expected Rack Group the Domain's members are declared in. Several Domains can share a rack group.
         nmxcClusterId:
           type: [string, 'null']
           format: uuid
-          description: NMX-C cluster UUID observed on the group's switches. Null when no valid observation is available. Conflicting observations are logged and preserve the last valid cluster without interrupting inventory sync.
+          description: Always null. NMX-C cluster reporting for Core Domains is tracked in https://github.com/dsx-ai-factory/infra-controller/issues/9678.
         name:
           type: string
-          description: Domain display name. Empty for newly inventory-created Domains; inventory sync preserves existing names.
+          description: Domain name. Empty when none was given. Names are not unique.
         topology:
           type: [string, 'null']
-          description: Common member-rack profile ID without the qualified vendor and optional _NO_POWERSHELF suffix. Null when unavailable, unrecognized, or inconsistent across member racks.
+          description: Always null. Domain profiles and topology are tracked in https://github.com/dsx-ai-factory/infra-controller/issues/7711.
         operationStatus:
           type: string
-          description: Operability phase aggregated across member racks, not the Core lifecycle state.
+          description: Operability phase aggregated across the Flow components of the discovered members, not the Core lifecycle state.
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/NVLinkDomainMember'
+          description: Declared tray positions, ordered by rack index, slot index, then component type.
+        lifecycleState:
+          type: [string, 'null']
+          description: Core lifecycle state in snake_case, such as `ready` or `error`. Null before Core initializes it.
+        lifecycleError:
+          type: [string, 'null']
+          description: Cause of the Core `error` state, or else the message of the last failed Core controller run. Null otherwise.
+        deletionRequestedAt:
+          type: [string, 'null']
+          format: date-time
+          description: When Core accepted deletion. Null unless deletion is in progress.
         components:
           type: [array, 'null']
           items:
             $ref: '#/components/schemas/RackComponent'
-          description: Components belonging to this Domain. Null when includeComponents is false; an empty array when requested but none are known.
+          description: Flow components at the discovered members. Members not yet discovered or ingested are omitted. Null when includeComponents is false; an empty array when requested but none are known.
       examples:
-        - id: group-01
+        - id: 6f1c2b3a-0d4e-4f5a-8b6c-7d8e9f0a1b2c
           rackGroupId: group-01
-          nmxcClusterId: 59202b81-65fb-45ec-b3b8-91ab0ad3f34a
-          name: ''
-          topology: GB200_NVL72R1_C2G4
+          nmxcClusterId: null
+          name: nvl72-a
+          topology: null
           operationStatus: Ready
-          components: []
+          members:
+            - rackIndex: 0
+              slotIndex: 1
+              componentType: Compute
+            - rackIndex: 0
+              slotIndex: 10
+              componentType: Switch
+          lifecycleState: ready
+          lifecycleError: null
+          deletionRequestedAt: null
+          components: null
+    NVLinkDomainMember:
+      title: NVLinkDomainMember
+      type: object
+      description: Declared tray position of an NVLink Domain member.
+      required:
+        - rackIndex
+        - slotIndex
+        - componentType
+      properties:
+        rackIndex:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Zero-based position of the rack in the Expected Rack Group.
+        slotIndex:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Slot of the tray in the rack.
+        componentType:
+          type: string
+          description: Core component type of the tray, such as `Compute` or `Switch`.
     BatchUpdateNVLinkDomainPowerStateRequest:
       title: BatchUpdateNVLinkDomainPowerStateRequest
       type: object

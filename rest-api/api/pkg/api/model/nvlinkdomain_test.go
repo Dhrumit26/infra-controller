@@ -6,11 +6,13 @@ package model
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	validation "github.com/go-ozzo/ozzo-validation/v4"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	flowv1 "github.com/NVIDIA/infra-controller/rest-api/proto/flow/gen/v1"
 )
@@ -73,6 +75,49 @@ func TestAPINVLinkDomain_FromProto(t *testing.T) {
 			assert.Contains(t, string(data), `"topology":`)
 			if tc.domainName == "" {
 				assert.Contains(t, string(data), `"name":""`)
+			}
+		})
+	}
+}
+
+func TestAPINVLinkDomain_FromProtoCoreState(t *testing.T) {
+	deletedAt := time.Date(2026, time.December, 13, 9, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name     string
+		domain   *flowv1.NVLinkDomain
+		wantJSON []string
+	}{
+		{
+			name: "declared and deleting",
+			domain: &flowv1.NVLinkDomain{
+				Members:             []*flowv1.NVLinkDomainMember{{RackIndex: 1, SlotIndex: 2, ComponentType: "Switch"}},
+				LifecycleState:      new("error"),
+				LifecycleError:      new("cause"),
+				DeletionRequestedAt: timestamppb.New(deletedAt),
+			},
+			wantJSON: []string{
+				`"members":[{"rackIndex":1,"slotIndex":2,"componentType":"Switch"}]`,
+				`"lifecycleState":"error"`,
+				`"lifecycleError":"cause"`,
+				`"deletionRequestedAt":"2026-12-13T09:00:00Z"`,
+			},
+		},
+		{
+			name:   "absent values stay present",
+			domain: &flowv1.NVLinkDomain{},
+			wantJSON: []string{
+				`"members":[]`,
+				`"lifecycleState":null`,
+				`"lifecycleError":null`,
+				`"deletionRequestedAt":null`,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := json.Marshal(NewAPINVLinkDomain(tc.domain, false))
+			require.NoError(t, err)
+			for _, want := range tc.wantJSON {
+				assert.Contains(t, string(data), want)
 			}
 		})
 	}

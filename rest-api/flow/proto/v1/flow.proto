@@ -71,6 +71,9 @@ service Flow {
     rpc GetRacksForNVLDomain(GetRacksForNVLDomainRequest) returns (GetRacksForNVLDomainResponse);
     rpc GetNVLinkDomain(GetNVLinkDomainRequest) returns (GetNVLinkDomainResponse);
     rpc GetListOfNVLinkDomains(GetListOfNVLinkDomainsRequest) returns (GetListOfNVLinkDomainsResponse);
+    // Requests deletion of a Core-owned domain from Core. The domain stays
+    // listed, with deletion_requested_at set, until Core completes removal.
+    rpc DeleteNVLinkDomain(DeleteNVLinkDomainRequest) returns (google.protobuf.Empty);
 
     // Tasks
     rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
@@ -580,14 +583,36 @@ message GetNVLinkDomainRequest {
     bool with_components = 2;
 }
 
+// NVLinkDomain is a Core-owned NVLink domain, read from Core on each request.
 message NVLinkDomain {
-    string id = 1;
+    string id = 1;  // Core domain UUID.
     string name = 2;
     optional string topology = 3;
+    // Aggregated from the member components' phases.
     Phase operation_status = 4;
+    // Flow components at the discovered members; populated only when requested.
     repeated Component components = 5;
     optional string nmxc_cluster_id = 6;
-    string rack_group_id = 7; // Same value as id: the domain's external ID.
+    string rack_group_id = 7;
+    // Declared tray positions, ordered by rack index, slot index and component type.
+    repeated NVLinkDomainMember members = 8;
+    // Core lifecycle state, such as "ready"; absent before Core initializes it.
+    optional string lifecycle_state = 9;
+    // Core lifecycle error; absent when the last controller run did not fail.
+    optional string lifecycle_error = 10;
+    // When Core accepted deletion; absent unless deletion is in progress.
+    optional google.protobuf.Timestamp deletion_requested_at = 11;
+}
+
+// NVLinkDomainMember is a declared tray position in the domain's rack group.
+message NVLinkDomainMember {
+    uint32 rack_index = 1;     // Zero-based position in the rack group's racks.
+    uint32 slot_index = 2;
+    string component_type = 3; // Core component type: Compute or Switch.
+}
+
+message DeleteNVLinkDomainRequest {
+    string id = 1;  // Core domain UUID.
 }
 
 message GetNVLinkDomainResponse {
@@ -598,7 +623,7 @@ message GetListOfNVLinkDomainsRequest {
     StringQueryInfo info = 1;
     bool with_components = 2;
     optional Pagination pagination = 3;
-    // NAME_ASC (default) or NAME_DESC. Equal names retain a stable inventory order.
+    // NAME_ASC (default) or NAME_DESC. Equal names are ordered by domain ID.
     string order_by = 4;
 }
 
@@ -2027,13 +2052,13 @@ message NVLDomainTargets {
     repeated NVLDomainTarget targets = 1;
 }
 
-// NVLDomainTarget identifies an NVLink domain and optionally filters the
-// components selected from every rack currently belonging to that domain.
+// NVLDomainTarget identifies a Core NVLink domain and optionally filters the
+// components at its discovered members.
 message NVLDomainTarget {
     oneof identifier {
-        UUID id = 1;        // NVLink domain UUID
-        string name = 2;    // NVLink domain name
-        string external_id = 4;
+        UUID id = 1;        // Core NVLink domain UUID
+        string name = 2;    // Unsupported: Core domain names are not unique
+        string external_id = 4;  // Core NVLink domain UUID as a string
     }
     // Optional: filter by component type. Omit (or send an empty list) to include all component types in the domain.
     repeated ComponentType component_types = 3;
