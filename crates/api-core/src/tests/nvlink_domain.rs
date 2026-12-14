@@ -260,7 +260,7 @@ async fn domain_status_reports_discovered_members(pool: sqlx::PgPool) {
         .domains;
     for domain in [fetched, listed.into_iter().next().unwrap()] {
         let status = domain.status.unwrap();
-        assert_eq!(status.compute_machine_ids, vec![host.into()]);
+        assert_eq!(status.compute_machine_ids, vec![host]);
         assert_eq!(status.switch_ids, vec![switch]);
     }
 }
