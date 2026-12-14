@@ -1898,10 +1898,10 @@ NVLinkDomain is a Core-owned NVLink domain, read from Core on each request.
 | ----- | ---- | ----- | ----------- |
 | id | [string](#string) |  | Core domain UUID. |
 | name | [string](#string) |  |  |
-| topology | [string](#string) | optional |  |
+| topology | [string](#string) | optional | Topology shared by the rack profiles of the racks holding the discovered members; absent when unknown or when the racks disagree. |
 | operation_status | [Phase](#v1-Phase) |  | Aggregated from the member components&#39; phases. |
 | components | [Component](#v1-Component) | repeated | Flow components at the discovered members; populated only when requested. |
-| nmxc_cluster_id | [string](#string) | optional |  |
+| nmxc_cluster_id | [string](#string) | optional | NMX-C domain UUID Core observed on the member switches; absent when unobserved or when the observations disagree. |
 | rack_group_id | [string](#string) |  |  |
 | members | [NVLinkDomainMember](#v1-NVLinkDomainMember) | repeated | Declared tray positions, ordered by rack index, slot index and component type. |
 | lifecycle_state | [string](#string) | optional | Core lifecycle state, such as &#34;ready&#34;; absent before Core initializes it. |

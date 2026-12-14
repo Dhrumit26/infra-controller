@@ -885,6 +885,59 @@ func NVLinkDomainTo(domain *nicoapi.NVLinkDomain, components []*component.Compon
 	return d
 }
 
+// NVLinkDomainClusterID returns the NMX-C domain UUID observed on a Domain's
+// member switches when every observation agrees. It is nil without an
+// observation, or when an observation is invalid or they disagree.
+func NVLinkDomainClusterID(switchIDs []string, observed map[string]string) *string {
+	var cluster uuid.UUID
+	for _, id := range switchIDs {
+		value, ok := observed[id]
+		if !ok {
+			continue
+		}
+		parsed, err := uuid.Parse(value)
+		if err != nil || parsed == uuid.Nil || (cluster != uuid.Nil && cluster != parsed) {
+			return nil
+		}
+		cluster = parsed
+	}
+	if cluster == uuid.Nil {
+		return nil
+	}
+	clusterID := cluster.String()
+	return &clusterID
+}
+
+// NVLinkDomainTopology returns the topology shared by the rack profiles of a
+// Domain's member racks. It is nil without a member rack, or when a profile
+// names no topology or the profiles disagree.
+func NVLinkDomainTopology(rackProfileIDs []string) *string {
+	var topology *string
+	for _, profile := range rackProfileIDs {
+		current := rackTopology(profile)
+		if current == nil || (topology != nil && *topology != *current) {
+			return nil
+		}
+		topology = current
+	}
+	return topology
+}
+
+// rackTopology strips the vendor suffix from a rack profile ID.
+func rackTopology(profile string) *string {
+	profile = strings.TrimSuffix(profile, "_NO_POWERSHELF")
+	for _, suffix := range []string{"_WIWYNN", "_LENOVO", "_SMC", "_NVIDIA"} {
+		if strings.HasSuffix(profile, suffix) {
+			topology := strings.TrimSuffix(profile, suffix)
+			if topology != "" {
+				return &topology
+			}
+			break
+		}
+	}
+	return nil
+}
+
 // RackTo converts an internal Rack to a protobuf Rack.
 func RackTo(r *rack.Rack) *pb.Rack {
 	if r == nil {

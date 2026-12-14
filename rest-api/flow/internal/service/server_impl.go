@@ -272,12 +272,48 @@ func (rs *FlowServerImpl) nvLinkDomainTo(ctx context.Context, domain *nicoapi.NV
 		return nil, err
 	}
 	result := protobuf.NVLinkDomainTo(domain, components, withComponents)
+	observed, err := rs.nvLinkDomains.FindSwitchNVLinkDomainUUIDs(ctx, domain.SwitchIDs)
+	if err != nil {
+		return nil, err
+	}
+	result.NmxcClusterId = protobuf.NVLinkDomainClusterID(domain.SwitchIDs, observed)
+	if result.Topology, err = rs.nvLinkDomainTopology(ctx, components); err != nil {
+		return nil, err
+	}
 	if withComponents {
 		if err := rs.populateTaskDerivedFields(ctx, nil, result.GetComponents()); err != nil {
 			return nil, err
 		}
 	}
 	return result, nil
+}
+
+// nvLinkDomainTopology derives a Domain's topology from the rack profiles of
+// the Flow racks holding its member components.
+func (rs *FlowServerImpl) nvLinkDomainTopology(ctx context.Context, components []*component.Component) (*string, error) {
+	rackIDs := make([]uuid.UUID, 0, len(components))
+	for _, comp := range components {
+		if comp.RackID != uuid.Nil && !slices.Contains(rackIDs, comp.RackID) {
+			rackIDs = append(rackIDs, comp.RackID)
+		}
+	}
+	if len(rackIDs) == 0 {
+		return nil, nil
+	}
+	racks, err := rs.inventoryManager.GetRacksByIDs(ctx, rackIDs, false)
+	if err != nil {
+		return nil, err
+	}
+	profiles := make([]string, 0, len(racks))
+	for _, r := range racks {
+		if r != nil && r.RackProfileID != nil {
+			profiles = append(profiles, *r.RackProfileID)
+		}
+	}
+	if len(profiles) != len(rackIDs) {
+		return nil, nil
+	}
+	return protobuf.NVLinkDomainTopology(profiles), nil
 }
 
 // nvLinkDomainName treats an absent Domain name as empty.

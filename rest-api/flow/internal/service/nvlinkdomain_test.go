@@ -17,6 +17,7 @@ import (
 	"github.com/NVIDIA/infra-controller/rest-api/flow/internal/nicoapi"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/pkg/common/devicetypes"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/pkg/inventoryobjects/component"
+	"github.com/NVIDIA/infra-controller/rest-api/flow/pkg/inventoryobjects/rack"
 	pb "github.com/NVIDIA/infra-controller/rest-api/flow/pkg/proto/v1"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/pkg/types"
 )
@@ -25,6 +26,12 @@ type fakeNVLinkDomainClient struct {
 	domains []nicoapi.NVLinkDomain
 	err     error
 	deleted []uuid.UUID
+	// observed maps switch IDs to the NMX-C domain UUID Core reports.
+	observed map[string]string
+}
+
+func (f *fakeNVLinkDomainClient) FindSwitchNVLinkDomainUUIDs(context.Context, []string) (map[string]string, error) {
+	return f.observed, nil
 }
 
 func (f *fakeNVLinkDomainClient) GetNVLinkDomains(context.Context) ([]nicoapi.NVLinkDomain, error) {
@@ -51,6 +58,17 @@ func (f *fakeNVLinkDomainClient) DeleteNVLinkDomain(_ context.Context, id uuid.U
 type domainMemberInventory struct {
 	inventorymanager.Manager
 	components map[string]*component.Component
+	racks      map[uuid.UUID]*rack.Rack
+}
+
+func (m domainMemberInventory) GetRacksByIDs(_ context.Context, ids []uuid.UUID, _ bool) ([]*rack.Rack, error) {
+	var found []*rack.Rack
+	for _, id := range ids {
+		if r, ok := m.racks[id]; ok {
+			found = append(found, r)
+		}
+	}
+	return found, nil
 }
 
 func (m domainMemberInventory) GetComponentsByExternalIDs(_ context.Context, ids []string) ([]*component.Component, error) {
@@ -106,6 +124,37 @@ func TestFlowServerImpl_GetNVLinkDomain(t *testing.T) {
 			assert.Empty(t, got.GetDomain().GetComponents())
 		})
 	}
+}
+
+func TestFlowServerImpl_GetNVLinkDomainDerivesClusterAndTopology(t *testing.T) {
+	domainID := uuid.New()
+	cluster := uuid.NewString()
+	rackA, rackB := uuid.New(), uuid.New()
+	profileA, profileB := "GB200_NVL72R1_C2G4_WIWYNN", "GB200_NVL72R1_C2G4_SMC"
+	inventory := domainMemberInventory{
+		components: map[string]*component.Component{
+			"machine-1": {Type: devicetypes.ComponentTypeCompute, ComponentID: "machine-1", RackID: rackA},
+			"switch-1":  {Type: devicetypes.ComponentTypeNVSwitch, ComponentID: "switch-1", RackID: rackB},
+		},
+		racks: map[uuid.UUID]*rack.Rack{
+			rackA: {RackProfileID: &profileA},
+			rackB: {RackProfileID: &profileB},
+		},
+	}
+	core := &fakeNVLinkDomainClient{
+		domains: []nicoapi.NVLinkDomain{{
+			ID:                domainID,
+			ComputeMachineIDs: []string{"machine-1"},
+			SwitchIDs:         []string{"switch-1"},
+		}},
+		observed: map[string]string{"switch-1": cluster},
+	}
+	server := &FlowServerImpl{inventoryManager: inventory, nvLinkDomains: core}
+
+	got, err := server.GetNVLinkDomain(t.Context(), &pb.GetNVLinkDomainRequest{Id: domainID.String()})
+	require.NoError(t, err)
+	assert.Equal(t, cluster, got.GetDomain().GetNmxcClusterId())
+	assert.Equal(t, "GB200_NVL72R1_C2G4", got.GetDomain().GetTopology())
 }
 
 func TestFlowServerImpl_GetListOfNVLinkDomains(t *testing.T) {

@@ -36,6 +36,7 @@ type mockClient struct {
 	// Topology lookups exercised by the rack-assignment safety check. Tests
 	// populate these via Set...RackId / Set...HostMachineIds helpers.
 	switchRackIDs              map[string]string // switch ID → rack ID
+	switchNVLinkDomainUUIDs    map[string]string // switch ID → NMX-C domain UUID
 	powerShelfRackIDs          map[string]string // power shelf ID → rack ID
 	switchControllerStates     map[string]string // switch ID → raw core controller_state
 	switchHealth               map[string]*types.HealthReport
@@ -112,6 +113,7 @@ func NewMockClient() MockClient {
 		machineInterfaces:             map[string]MachineInterface{},
 		expectedSwitches:              map[string]ExpectedSwitchInfo{},
 		switchRackIDs:                 map[string]string{},
+		switchNVLinkDomainUUIDs:       map[string]string{},
 		powerShelfRackIDs:             map[string]string{},
 		switchControllerStates:        map[string]string{},
 		switchHealth:                  map[string]*types.HealthReport{},
@@ -254,6 +256,19 @@ func (c *mockClient) FindSwitchRackIDs(_ context.Context, switchIds []string) (m
 	return out, nil
 }
 
+func (c *mockClient) FindSwitchNVLinkDomainUUIDs(_ context.Context, switchIds []string) (map[string]string, error) {
+	if len(switchIds) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]string, len(switchIds))
+	for _, id := range switchIds {
+		if domainUUID, ok := c.switchNVLinkDomainUUIDs[id]; ok && domainUUID != "" {
+			out[id] = domainUUID
+		}
+	}
+	return out, nil
+}
+
 func (c *mockClient) FindPowerShelfRackIDs(_ context.Context, shelfIds []string) (map[string]string, error) {
 	if len(shelfIds) == 0 {
 		return nil, nil
@@ -270,6 +285,12 @@ func (c *mockClient) FindPowerShelfRackIDs(_ context.Context, shelfIds []string)
 // SetSwitchRackID records the rack assignment for a switch (mock only).
 func (c *mockClient) SetSwitchRackID(switchID, rackID string) {
 	c.switchRackIDs[switchID] = rackID
+}
+
+// SetSwitchNVLinkDomainUUID records the NMX-C domain UUID Core observed on a
+// switch (mock only).
+func (c *mockClient) SetSwitchNVLinkDomainUUID(switchID, domainUUID string) {
+	c.switchNVLinkDomainUUIDs[switchID] = domainUUID
 }
 
 // SetPowerShelfRackID records the rack assignment for a power shelf (mock only).

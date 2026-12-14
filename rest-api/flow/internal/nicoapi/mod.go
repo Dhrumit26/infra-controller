@@ -58,6 +58,10 @@ type Client interface {
 	// result rather than reported as an empty string.
 	FindSwitchRackIDs(ctx context.Context, switchIds []string) (map[string]string, error)
 
+	// FindSwitchNVLinkDomainUUIDs returns the NMX-C domain UUID Core observed on
+	// each given switch. A switch without an observation is omitted.
+	FindSwitchNVLinkDomainUUIDs(ctx context.Context, switchIds []string) (map[string]string, error)
+
 	// FindPowerShelfRackIDs returns the mapping from power-shelf ID to rack ID
 	// for the given shelves. A shelf without a rack assignment is omitted from
 	// the result rather than reported as an empty string.
@@ -291,6 +295,7 @@ type Client interface {
 	SetLeakingMachineIds(ids []string)
 	SetLeakingSwitchIds([]string)
 	SetSwitchRackID(switchID, rackID string)
+	SetSwitchNVLinkDomainUUID(switchID, domainUUID string)
 	SetPowerShelfRackID(shelfID, rackID string)
 	SetSwitchControllerState(switchID, state string)
 	SetSwitchHealth(switchID string, health *types.HealthReport)

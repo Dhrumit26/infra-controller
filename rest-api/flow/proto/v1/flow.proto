@@ -587,11 +587,15 @@ message GetNVLinkDomainRequest {
 message NVLinkDomain {
     string id = 1;  // Core domain UUID.
     string name = 2;
+    // Topology shared by the rack profiles of the racks holding the discovered
+    // members; absent when unknown or when the racks disagree.
     optional string topology = 3;
     // Aggregated from the member components' phases.
     Phase operation_status = 4;
     // Flow components at the discovered members; populated only when requested.
     repeated Component components = 5;
+    // NMX-C domain UUID Core observed on the member switches; absent when
+    // unobserved or when the observations disagree.
     optional string nmxc_cluster_id = 6;
     string rack_group_id = 7;
     // Declared tray positions, ordered by rack index, slot index and component type.

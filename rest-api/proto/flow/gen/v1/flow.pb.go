@@ -5077,16 +5077,20 @@ func (x *GetNVLinkDomainRequest) GetWithComponents() bool {
 
 // NVLinkDomain is a Core-owned NVLink domain, read from Core on each request.
 type NVLinkDomain struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // Core domain UUID.
-	Name     string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Topology *string                `protobuf:"bytes,3,opt,name=topology,proto3,oneof" json:"topology,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // Core domain UUID.
+	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// Topology shared by the rack profiles of the racks holding the discovered
+	// members; absent when unknown or when the racks disagree.
+	Topology *string `protobuf:"bytes,3,opt,name=topology,proto3,oneof" json:"topology,omitempty"`
 	// Aggregated from the member components' phases.
 	OperationStatus Phase `protobuf:"varint,4,opt,name=operation_status,json=operationStatus,proto3,enum=v1.Phase" json:"operation_status,omitempty"`
 	// Flow components at the discovered members; populated only when requested.
-	Components    []*Component `protobuf:"bytes,5,rep,name=components,proto3" json:"components,omitempty"`
-	NmxcClusterId *string      `protobuf:"bytes,6,opt,name=nmxc_cluster_id,json=nmxcClusterId,proto3,oneof" json:"nmxc_cluster_id,omitempty"`
-	RackGroupId   string       `protobuf:"bytes,7,opt,name=rack_group_id,json=rackGroupId,proto3" json:"rack_group_id,omitempty"`
+	Components []*Component `protobuf:"bytes,5,rep,name=components,proto3" json:"components,omitempty"`
+	// NMX-C domain UUID Core observed on the member switches; absent when
+	// unobserved or when the observations disagree.
+	NmxcClusterId *string `protobuf:"bytes,6,opt,name=nmxc_cluster_id,json=nmxcClusterId,proto3,oneof" json:"nmxc_cluster_id,omitempty"`
+	RackGroupId   string  `protobuf:"bytes,7,opt,name=rack_group_id,json=rackGroupId,proto3" json:"rack_group_id,omitempty"`
 	// Declared tray positions, ordered by rack index, slot index and component type.
 	Members []*NVLinkDomainMember `protobuf:"bytes,8,rep,name=members,proto3" json:"members,omitempty"`
 	// Core lifecycle state, such as "ready"; absent before Core initializes it.

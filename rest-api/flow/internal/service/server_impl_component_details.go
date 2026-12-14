@@ -60,6 +60,7 @@ type nvLinkDomainClient interface {
 	GetNVLinkDomains(context.Context) ([]nicoapi.NVLinkDomain, error)
 	GetNVLinkDomain(context.Context, uuid.UUID) (*nicoapi.NVLinkDomain, error)
 	DeleteNVLinkDomain(context.Context, uuid.UUID) error
+	FindSwitchNVLinkDomainUUIDs(context.Context, []string) (map[string]string, error)
 }
 
 // coreClient binds the Core capabilities Flow serves directly to the same

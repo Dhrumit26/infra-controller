@@ -705,6 +705,70 @@ func TestNVLinkDomainTo(t *testing.T) {
 	}
 }
 
+func TestNVLinkDomainDerivedFields(t *testing.T) {
+	cluster := "4f0e3d60-46a1-4a63-8f5e-6dd6d84bbe3c"
+	other := "7b1c3f1e-1d59-4a4e-9d55-3c2f4b7a2a10"
+	for _, tc := range []struct {
+		name     string
+		switches []string
+		observed map[string]string
+		want     string
+	}{
+		{name: "members agree", switches: []string{"s1", "s2", "s3"}, observed: map[string]string{"s1": cluster, "s2": cluster}, want: cluster},
+		{name: "no observation", switches: []string{"s1"}, observed: map[string]string{}},
+		{name: "members disagree", switches: []string{"s1", "s2"}, observed: map[string]string{"s1": cluster, "s2": other}},
+		{name: "invalid observation", switches: []string{"s1", "s2"}, observed: map[string]string{"s1": cluster, "s2": "not-a-uuid"}},
+		{name: "non-member observation", switches: []string{"s1"}, observed: map[string]string{"s1": cluster, "s9": other}, want: cluster},
+	} {
+		t.Run("cluster/"+tc.name, func(t *testing.T) {
+			got := NVLinkDomainClusterID(tc.switches, tc.observed)
+			if tc.want == "" {
+				assert.Nil(t, got)
+			} else {
+				assert.Equal(t, &tc.want, got)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name     string
+		profiles []string
+		want     string
+	}{
+		{name: "racks agree", profiles: []string{"GB200_NVL72R1_C2G4_WIWYNN", "GB200_NVL72R1_C2G4_SMC"}, want: "GB200_NVL72R1_C2G4"},
+		{name: "no rack"},
+		{name: "racks disagree", profiles: []string{"GB200_NVL72R1_C2G4_WIWYNN", "GB300_NVL72R1_C2G4_WIWYNN"}},
+		{name: "profile without topology", profiles: []string{"GB200_NVL72R1_C2G4_WIWYNN", "NVL72"}},
+	} {
+		t.Run("topology/"+tc.name, func(t *testing.T) {
+			got := NVLinkDomainTopology(tc.profiles)
+			if tc.want == "" {
+				assert.Nil(t, got)
+			} else {
+				assert.Equal(t, &tc.want, got)
+			}
+		})
+	}
+}
+
+func TestRackTopology(t *testing.T) {
+	for _, tc := range []struct{ name, profile, topology string }{
+		{name: "qualified", profile: "GB200_NVL72R1_C2G4_WIWYNN", topology: "GB200_NVL72R1_C2G4"},
+		{name: "without power", profile: "GB300_NVL72R1_C2G4_SMC_NO_POWERSHELF", topology: "GB300_NVL72R1_C2G4"},
+		{name: "legacy", profile: "NVL72"},
+		{name: "unavailable"},
+		{name: "unknown vendor", profile: "GB200_NVL72R1_C2G4_OTHER"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			topology := rackTopology(tc.profile)
+			if tc.topology == "" {
+				assert.Nil(t, topology)
+			} else {
+				assert.Equal(t, &tc.topology, topology)
+			}
+		})
+	}
+}
+
 func TestRackConverter(t *testing.T) {
 	domainID := uuid.New()
 	observedAt := time.Date(2026, time.September, 28, 12, 0, 0, 0, time.UTC)

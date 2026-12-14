@@ -29,11 +29,11 @@ type NVLinkDomain struct {
 	Id string `json:"id"`
 	// ID of the Expected Rack Group the Domain's members are declared in. Several Domains can share a rack group.
 	RackGroupId string `json:"rackGroupId"`
-	// Always null. NMX-C cluster reporting for Core Domains is tracked in https://github.com/dsx-ai-factory/infra-controller/issues/9678.
+	// NMX-C domain UUID that NICo Core observed on the Domain's member NVLink switches. Null when no member switch has an observation, or when the observations disagree.
 	NmxcClusterId NullableString `json:"nmxcClusterId"`
 	// Domain name. Empty when none was given. Names are not unique.
 	Name string `json:"name"`
-	// Always null. Domain profiles and topology are tracked in https://github.com/dsx-ai-factory/infra-controller/issues/7711.
+	// Topology named by the rack profiles of the racks holding the Domain's discovered members, such as `GB200_NVL72R1_C2G4`. Null when there is no such rack, a rack has no profile or its profile names no topology, or the racks disagree.
 	Topology NullableString `json:"topology"`
 	// Operability phase aggregated across the Flow components of the discovered members, not the Core lifecycle state.
 	OperationStatus string `json:"operationStatus"`

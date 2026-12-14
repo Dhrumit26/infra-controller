@@ -31240,13 +31240,13 @@ components:
         nmxcClusterId:
           type: [string, 'null']
           format: uuid
-          description: Always null. NMX-C cluster reporting for Core Domains is tracked in https://github.com/dsx-ai-factory/infra-controller/issues/9678.
+          description: NMX-C domain UUID that NICo Core observed on the Domain's member NVLink switches. Null when no member switch has an observation, or when the observations disagree.
         name:
           type: string
           description: Domain name. Empty when none was given. Names are not unique.
         topology:
           type: [string, 'null']
-          description: Always null. Domain profiles and topology are tracked in https://github.com/dsx-ai-factory/infra-controller/issues/7711.
+          description: Topology named by the rack profiles of the racks holding the Domain's discovered members, such as `GB200_NVL72R1_C2G4`. Null when there is no such rack, a rack has no profile or its profile names no topology, or the racks disagree.
         operationStatus:
           type: string
           description: Operability phase aggregated across the Flow components of the discovered members, not the Core lifecycle state.
@@ -31273,9 +31273,9 @@ components:
       examples:
         - id: 6f1c2b3a-0d4e-4f5a-8b6c-7d8e9f0a1b2c
           rackGroupId: group-01
-          nmxcClusterId: null
+          nmxcClusterId: 2d8f4c1e-7a3b-4e5d-9c6f-1b2a3c4d5e6f
           name: nvl72-a
-          topology: null
+          topology: GB200_NVL72R1_C2G4
           operationStatus: Ready
           members:
             - rackIndex: 0

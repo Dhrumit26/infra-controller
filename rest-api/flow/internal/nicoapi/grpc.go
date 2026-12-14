@@ -943,6 +943,41 @@ func (c *grpcClient) FindSwitchRackIDs(ctx context.Context, switchIds []string) 
 	return result, nil
 }
 
+// FindSwitchNVLinkDomainUUIDs returns the NMX-C domain UUID Core observed on
+// each given switch. A switch without an observation is omitted.
+func (c *grpcClient) FindSwitchNVLinkDomainUUIDs(ctx context.Context, switchIds []string) (map[string]string, error) {
+	if len(switchIds) == 0 {
+		return nil, nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, c.grpcTimeout)
+	defer cancel()
+
+	req := &corev1.SwitchesByIdsRequest{
+		SwitchIds: make([]*corev1.SwitchId, 0, len(switchIds)),
+	}
+	for _, id := range switchIds {
+		req.SwitchIds = append(req.SwitchIds, &corev1.SwitchId{Id: id})
+	}
+
+	result := make(map[string]string, len(switchIds))
+	if err := c.gclient.visitSwitchBatches(ctx, req, func(batch []*corev1.Switch) error {
+		for _, sw := range batch {
+			sid := sw.GetId().GetId()
+			if sid == "" {
+				continue
+			}
+			if domainUUID := sw.GetNvlinkDomainUuid().GetValue(); domainUUID != "" {
+				result[sid] = domainUUID
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("FindSwitchesByIds: %w", err)
+	}
+	return result, nil
+}
+
 // FindSwitchControllerStates returns the raw controller_state string Core
 // reports for each switch. Switches without a controller_state (e.g. legacy
 // rows or transient errors) are simply omitted from the result map.
@@ -1997,6 +2032,10 @@ func (c *grpcClient) SetLeakingSwitchIds(ids []string) {
 }
 
 func (c *grpcClient) SetSwitchRackID(switchID, rackID string) {
+	panic("Not a unit test")
+}
+
+func (c *grpcClient) SetSwitchNVLinkDomainUUID(switchID, domainUUID string) {
 	panic("Not a unit test")
 }
 
