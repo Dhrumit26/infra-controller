@@ -683,20 +683,18 @@ func ComponentTo(c *component.Component) *pb.Component {
 	}
 
 	return &pb.Component{
-		Type:                ComponentTypeTo(c.Type),
-		Info:                DeviceInfoTo(&c.Info),
-		FirmwareVersion:     c.FirmwareVersion,
-		Position:            RackPositionTo(&c.Position),
-		Bmcs:                bmcInfos,
-		ComponentId:         c.ComponentID,
-		RackId:              UUIDTo(c.RackID),
-		NvlDomainId:         UUIDTo(c.NVLDomainID),
-		NvlDomainExternalId: c.NVLDomainExternalID,
-		PowerState:          c.PowerState,
-		Status:              ComponentOperationStatusTo(c.Status),
-		Health:              HealthReportTo(c.Health),
-		LeakStatus:          LeakStatusTo(c.LeakStatus),
-		RackExternalId:      c.RackExternalID,
+		Type:            ComponentTypeTo(c.Type),
+		Info:            DeviceInfoTo(&c.Info),
+		FirmwareVersion: c.FirmwareVersion,
+		Position:        RackPositionTo(&c.Position),
+		Bmcs:            bmcInfos,
+		ComponentId:     c.ComponentID,
+		RackId:          UUIDTo(c.RackID),
+		PowerState:      c.PowerState,
+		Status:          ComponentOperationStatusTo(c.Status),
+		Health:          HealthReportTo(c.Health),
+		LeakStatus:      LeakStatusTo(c.LeakStatus),
+		RackExternalId:  c.RackExternalID,
 	}
 }
 
@@ -946,10 +944,6 @@ func RackTo(r *rack.Rack) *pb.Rack {
 
 	components := make([]*pb.Component, 0, len(r.Components))
 	for _, c := range r.Components {
-		if c.NVLDomainID == uuid.Nil {
-			c.NVLDomainID = r.NVLDomainID
-		}
-		c.NVLDomainExternalID = r.NVLDomainExternalID
 		components = append(components, ComponentTo(&c))
 	}
 
@@ -962,12 +956,6 @@ func RackTo(r *rack.Rack) *pb.Rack {
 		OperationStatus:        PhaseTo(r.OperationStatus),
 		OperationStatusDetails: r.OperationStatusDetails.ToProto(),
 		Health:                 HealthReportTo(r.Health),
-	}
-	if r.NVLDomainID != uuid.Nil {
-		result.NvlDomainIds = UUIDsTo([]uuid.UUID{r.NVLDomainID})
-	}
-	if r.NVLDomainExternalID != nil {
-		result.NvlDomainExternalIds = []string{*r.NVLDomainExternalID}
 	}
 
 	return result

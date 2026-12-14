@@ -11582,7 +11582,7 @@ paths:
               type: string
           in: query
           name: nvLinkDomainId
-          description: Filter NVLink Interfaces by Core-reported NVLink domain UUID, not the rack group ID returned by the Domain API. Can be specified multiple times to filter on more than one UUID.
+          description: Filter NVLink Interfaces by Core-reported NVLink domain UUID. This is the NMX-C domain UUID that the Domain API reports as nmxcClusterId, not the Domain id. Can be specified multiple times to filter on more than one UUID.
           style: form
           explode: true
         - schema:
@@ -30324,7 +30324,7 @@ components:
             - string
             - 'null'
           format: uuid
-          description: Core-reported NVLink domain UUID associated with this Interface, not the rack group ID returned by the Domain API.
+          description: Core-reported NVLink domain UUID associated with this Interface. This is the NMX-C domain UUID that the Domain API reports as nmxcClusterId, not the Domain id.
         deviceInstance:
           type: integer
           description: 'Index of the device, used to identify the GPU associated with this Interface'
@@ -30594,7 +30594,7 @@ components:
             snapshot, not a guarantee that an operation is permitted.
         nvLinkDomainIds:
           type: array
-          description: Domain external IDs (rack group IDs) containing this Rack. Empty when no rack-group Domain is assigned.
+          description: IDs of the NVLink Domains with a discovered member in this Rack, in ascending order. Empty when no Domain has a member here.
           items:
             type: string
         location:
@@ -31087,7 +31087,7 @@ components:
           type:
             - string
             - 'null'
-          description: Domain external ID (rack group ID) containing this Tray's Rack. Null when no rack-group Domain is assigned.
+          description: ID of the NVLink Domain whose discovered members include this Tray. Null when the Tray is not a discovered member of any Domain.
         taskStats:
           $ref: '#/components/schemas/TaskStats'
         health:

@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/NVIDIA/infra-controller/rest-api/flow/internal/converter/protobuf"
 	inventorymanager "github.com/NVIDIA/infra-controller/rest-api/flow/internal/inventory/manager"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/internal/nicoapi"
 	"github.com/NVIDIA/infra-controller/rest-api/flow/pkg/common/devicetypes"
@@ -151,10 +152,14 @@ func TestFlowServerImpl_GetNVLinkDomainDerivesClusterAndTopology(t *testing.T) {
 	}
 	server := &FlowServerImpl{inventoryManager: inventory, nvLinkDomains: core}
 
-	got, err := server.GetNVLinkDomain(t.Context(), &pb.GetNVLinkDomainRequest{Id: domainID.String()})
+	got, err := server.GetNVLinkDomain(t.Context(), &pb.GetNVLinkDomainRequest{Id: domainID.String(), WithComponents: true})
 	require.NoError(t, err)
 	assert.Equal(t, cluster, got.GetDomain().GetNmxcClusterId())
 	assert.Equal(t, "GB200_NVL72R1_C2G4", got.GetDomain().GetTopology())
+	require.Len(t, got.GetDomain().GetComponents(), 2)
+	for _, c := range got.GetDomain().GetComponents() {
+		assert.Equal(t, domainID.String(), c.GetNvlDomainExternalId(), c.GetComponentId())
+	}
 }
 
 func TestFlowServerImpl_GetListOfNVLinkDomains(t *testing.T) {
@@ -244,4 +249,58 @@ func TestFlowServerImpl_DeleteNVLinkDomain(t *testing.T) {
 			assert.Equal(t, tc.deleted, core.deleted)
 		})
 	}
+}
+
+func TestFlowServerImpl_PopulateNVLinkDomains(t *testing.T) {
+	domainA := uuid.MustParse("00000000-0000-0000-0000-00000000000a")
+	domainB := uuid.MustParse("00000000-0000-0000-0000-00000000000b")
+	rack1, rack2 := uuid.New(), uuid.New()
+	inventory := domainMemberInventory{components: map[string]*component.Component{
+		"machine-1": {ComponentID: "machine-1", RackID: rack1},
+		"switch-1":  {ComponentID: "switch-1", RackID: rack1},
+	}}
+	core := &fakeNVLinkDomainClient{domains: []nicoapi.NVLinkDomain{
+		{ID: domainB, ComputeMachineIDs: []string{"machine-1"}},
+		{ID: domainA, SwitchIDs: []string{"switch-1"}},
+	}}
+	stale := &pb.UUID{Id: uuid.NewString()}
+	newRacks := func() []*pb.Rack {
+		return []*pb.Rack{
+			{Info: &pb.DeviceInfo{Id: protobuf.UUIDTo(rack1)}, NvlDomainIds: []*pb.UUID{stale}},
+			{
+				Info:       &pb.DeviceInfo{Id: protobuf.UUIDTo(rack2)},
+				Components: []*pb.Component{{ComponentId: "machine-9", NvlDomainId: stale}},
+			},
+		}
+	}
+	newComponents := func() []*pb.Component {
+		return []*pb.Component{{ComponentId: "machine-1", NvlDomainId: stale}, {ComponentId: "switch-1"}}
+	}
+
+	t.Run("from Core membership", func(t *testing.T) {
+		server := &FlowServerImpl{inventoryManager: inventory, nvLinkDomains: core}
+		racks, components := newRacks(), newComponents()
+		require.NoError(t, server.populateNVLinkDomains(t.Context(), racks, components))
+
+		assert.Equal(t, []string{domainA.String(), domainB.String()}, racks[0].GetNvlDomainExternalIds())
+		assert.Equal(t, []*pb.UUID{protobuf.UUIDTo(domainA), protobuf.UUIDTo(domainB)}, racks[0].GetNvlDomainIds())
+		assert.Empty(t, racks[1].GetNvlDomainIds(), "a rack without members has no Domain")
+		assert.Nil(t, racks[1].GetComponents()[0].GetNvlDomainId(), "a non-member keeps no stale Domain")
+		assert.Equal(t, domainB.String(), components[0].GetNvlDomainExternalId())
+		assert.Equal(t, domainB.String(), components[0].GetNvlDomainId().GetId())
+		assert.Equal(t, domainA.String(), components[1].GetNvlDomainExternalId())
+	})
+	t.Run("without the NICo provider", func(t *testing.T) {
+		server := &FlowServerImpl{inventoryManager: inventory}
+		racks, components := newRacks(), newComponents()
+		require.NoError(t, server.populateNVLinkDomains(t.Context(), racks, components))
+		assert.Empty(t, racks[0].GetNvlDomainIds())
+		assert.Nil(t, components[0].GetNvlDomainId())
+	})
+	t.Run("Core failure", func(t *testing.T) {
+		failing := &fakeNVLinkDomainClient{err: status.Error(codes.Unavailable, "core down")}
+		server := &FlowServerImpl{inventoryManager: inventory, nvLinkDomains: failing}
+		err := server.populateNVLinkDomains(t.Context(), newRacks(), newComponents())
+		assert.Equal(t, codes.Unavailable, status.Code(err))
+	})
 }

@@ -332,26 +332,26 @@ message Component {
     string power_state = 8;  // Current power state (synced from external system by inventory loop)
     ComponentOperationStatus status = 9;
     LeakStatus leak_status = 10;  // Coolant leak detection status (set by the leak-detection loop)
-    UUID nvl_domain_id = 11;  // NVLink Domain containing this component's rack; omitted when unassigned
+    UUID nvl_domain_id = 11;  // Core NVLink Domain whose discovered members include this component; omitted otherwise
     TaskStats task_stats = 12;  // Active Tasks that explicitly target this component.
     string rack_external_id = 13;
     LeakHandlingStatus leak_handling_status = 14;  // Flow's leakage-handling status for this component.
     HealthReport health = 15;  // Latest Core aggregate health snapshot mirrored by inventory sync.
-    optional string nvl_domain_external_id = 16; // Owning rack's domain external ID (rack group ID).
+    optional string nvl_domain_external_id = 16; // nvl_domain_id as a string.
 }
 
 message Rack {
     DeviceInfo info = 1;
     Location location = 2;
     repeated Component components = 3;
-    repeated UUID nvl_domain_ids = 4;  // NVLink Domains containing this rack; empty when unassigned
+    repeated UUID nvl_domain_ids = 4;  // Core NVLink Domains with a discovered member in this rack, ascending
     TaskStats task_stats = 5;  // All active Tasks on this rack, including component-scoped Tasks.
     string external_id = 6;
     // Operability phase aggregated from component phases.
     Phase operation_status = 7;
     HealthReport health = 8;  // Latest Core aggregate health snapshot mirrored by inventory sync.
     optional string rack_profile_id = 9; // Core rack profile mirrored by expected inventory sync.
-    repeated string nvl_domain_external_ids = 10; // Public rack-group domain identities.
+    repeated string nvl_domain_external_ids = 10; // nvl_domain_ids as strings.
     // Output only. Absent on older servers; ignored on inventory writes.
     RackOperationStatusDetails operation_status_details = 11;
 }

@@ -1995,7 +1995,7 @@ not returned as a conflict against the proposed replacement operation. </p></td>
                   <td>nvl_domain_id</td>
                   <td><a href="#v1.UUID">UUID</a></td>
                   <td></td>
-                  <td><p>NVLink Domain containing this component&#39;s rack; omitted when unassigned </p></td>
+                  <td><p>Core NVLink Domain whose discovered members include this component; omitted otherwise </p></td>
                 </tr>
 
                 <tr>
@@ -2030,7 +2030,7 @@ not returned as a conflict against the proposed replacement operation. </p></td>
                   <td>nvl_domain_external_id</td>
                   <td><a href="#string">string</a></td>
                   <td>optional</td>
-                  <td><p>Owning rack&#39;s domain external ID (rack group ID). </p></td>
+                  <td><p>nvl_domain_id as a string. </p></td>
                 </tr>
 
             </tbody>
@@ -8820,7 +8820,7 @@ conflict_strategy is CONFLICT_STRATEGY_QUEUE. </p></td>
                   <td>nvl_domain_ids</td>
                   <td><a href="#v1.UUID">UUID</a></td>
                   <td>repeated</td>
-                  <td><p>NVLink Domains containing this rack; empty when unassigned </p></td>
+                  <td><p>Core NVLink Domains with a discovered member in this rack, ascending </p></td>
                 </tr>
 
                 <tr>
@@ -8862,7 +8862,7 @@ conflict_strategy is CONFLICT_STRATEGY_QUEUE. </p></td>
                   <td>nvl_domain_external_ids</td>
                   <td><a href="#string">string</a></td>
                   <td>repeated</td>
-                  <td><p>Public rack-group domain identities. </p></td>
+                  <td><p>nvl_domain_ids as strings. </p></td>
                 </tr>
 
                 <tr>

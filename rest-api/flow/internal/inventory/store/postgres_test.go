@@ -402,7 +402,6 @@ func TestPostgresStore_GetListOfComponents(t *testing.T) {
 	assert.Equal(t, "rack-01", components[0].RackExternalID)
 	assert.Equal(t, domain.ID, components[0].NVLDomainID)
 	assert.Equal(t, domain.ExternalID, components[0].NVLDomainExternalID)
-	assert.Equal(t, domain.ExternalID, protobuf.ComponentTo(components[0]).NvlDomainExternalId)
 }
 
 func TestPostgresStore_PatchComponent(t *testing.T) {

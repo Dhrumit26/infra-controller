@@ -605,7 +605,6 @@ func TestComponentConverter(t *testing.T) {
 		},
 		Bmcs:           make([]*pb.BMCInfo, 0),
 		ComponentId:    shared.ComponentID,
-		NvlDomainId:    &pb.UUID{Id: domainID.String()},
 		RackExternalId: shared.RackExternalID,
 		Health: &pb.HealthReport{
 			Source:     health.Source,
@@ -615,6 +614,9 @@ func TestComponentConverter(t *testing.T) {
 		},
 	}
 
+	// Flow reports a component's Domain from Core membership, not its rack.
+	fromProto := shared
+	fromProto.NVLDomainID = uuid.Nil
 	testCases := map[string]struct {
 		source     *component.Component
 		sourceP    *pb.Component
@@ -625,7 +627,7 @@ func TestComponentConverter(t *testing.T) {
 		"valid": {
 			source:     &shared,
 			sourceP:    &sharedP,
-			converted:  &shared,
+			converted:  &fromProto,
 			convertedP: &sharedP,
 		},
 		"nil": {
@@ -809,7 +811,6 @@ func TestRackConverter(t *testing.T) {
 			Position:   shared.Loc.Position,
 		},
 		Components:      make([]*pb.Component, 0),
-		NvlDomainIds:    []*pb.UUID{{Id: domainID.String()}},
 		ExternalId:      shared.ExternalID,
 		OperationStatus: pb.Phase_PHASE_ERROR,
 		Health: &pb.HealthReport{
@@ -821,6 +822,8 @@ func TestRackConverter(t *testing.T) {
 	}
 	fromProto := shared
 	fromProto.OperationStatus = types.PhaseUnknown
+	// Flow reports a rack's Domains from Core membership, not the rack row.
+	fromProto.NVLDomainID = uuid.Nil
 	testCases := map[string]struct {
 		source     *rack.Rack
 		sourceP    *pb.Rack
@@ -880,7 +883,7 @@ func TestRackConverter(t *testing.T) {
 	}
 }
 
-func TestRackConverterPropagatesDomainToNestedComponents(t *testing.T) {
+func TestRackFromPropagatesDomainToNestedComponents(t *testing.T) {
 	domainID := uuid.New()
 	explicitComponentDomainID := uuid.New()
 	componentID := uuid.New()
@@ -901,17 +904,6 @@ func TestRackConverterPropagatesDomainToNestedComponents(t *testing.T) {
 	assert.Equal(t, domainID, fromProto.NVLDomainID)
 	assert.Equal(t, domainID, fromProto.Components[0].NVLDomainID)
 	assert.Equal(t, explicitComponentDomainID, fromProto.Components[1].NVLDomainID)
-
-	toProto := RackTo(&rack.Rack{
-		NVLDomainID: domainID,
-		Components: []component.Component{
-			{Info: deviceinfo.DeviceInfo{ID: componentID}},
-			{NVLDomainID: explicitComponentDomainID},
-		},
-	})
-	require.Len(t, toProto.GetComponents(), 2)
-	assert.Equal(t, domainID.String(), toProto.GetComponents()[0].GetNvlDomainId().GetId())
-	assert.Equal(t, explicitComponentDomainID.String(), toProto.GetComponents()[1].GetNvlDomainId().GetId())
 }
 
 func TestOrderByTo(t *testing.T) {

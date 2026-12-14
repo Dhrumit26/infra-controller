@@ -505,12 +505,12 @@ An empty list means no conflicts were detected.
 | power_state | [string](#string) |  | Current power state (synced from external system by inventory loop) |
 | status | [ComponentOperationStatus](#v1-ComponentOperationStatus) |  |  |
 | leak_status | [LeakStatus](#v1-LeakStatus) |  | Coolant leak detection status (set by the leak-detection loop) |
-| nvl_domain_id | [UUID](#v1-UUID) |  | NVLink Domain containing this component&#39;s rack; omitted when unassigned |
+| nvl_domain_id | [UUID](#v1-UUID) |  | Core NVLink Domain whose discovered members include this component; omitted otherwise |
 | task_stats | [TaskStats](#v1-TaskStats) |  | Active Tasks that explicitly target this component. |
 | rack_external_id | [string](#string) |  |  |
 | leak_handling_status | [LeakHandlingStatus](#v1-LeakHandlingStatus) |  | Flow&#39;s leakage-handling status for this component. |
 | health | [HealthReport](#v1-HealthReport) |  | Latest Core aggregate health snapshot mirrored by inventory sync. |
-| nvl_domain_external_id | [string](#string) | optional | Owning rack&#39;s domain external ID (rack group ID). |
+| nvl_domain_external_id | [string](#string) | optional | nvl_domain_id as a string. |
 
 <a name="v1-ComponentDiff"></a>
 
@@ -2593,13 +2593,13 @@ QueueOptions controls how a task behaves when a conflict is detected.
 | info | [DeviceInfo](#v1-DeviceInfo) |  |  |
 | location | [Location](#v1-Location) |  |  |
 | components | [Component](#v1-Component) | repeated |  |
-| nvl_domain_ids | [UUID](#v1-UUID) | repeated | NVLink Domains containing this rack; empty when unassigned |
+| nvl_domain_ids | [UUID](#v1-UUID) | repeated | Core NVLink Domains with a discovered member in this rack, ascending |
 | task_stats | [TaskStats](#v1-TaskStats) |  | All active Tasks on this rack, including component-scoped Tasks. |
 | external_id | [string](#string) |  |  |
 | operation_status | [Phase](#v1-Phase) |  | Operability phase aggregated from component phases. |
 | health | [HealthReport](#v1-HealthReport) |  | Latest Core aggregate health snapshot mirrored by inventory sync. |
 | rack_profile_id | [string](#string) | optional | Core rack profile mirrored by expected inventory sync. |
-| nvl_domain_external_ids | [string](#string) | repeated | Public rack-group domain identities. |
+| nvl_domain_external_ids | [string](#string) | repeated | nvl_domain_ids as strings. |
 | operation_status_details | [RackOperationStatusDetails](#v1-RackOperationStatusDetails) |  | Output only. Absent on older servers; ignored on inventory writes. |
 
 <a name="v1-RackComponentFirmwareDetails"></a>

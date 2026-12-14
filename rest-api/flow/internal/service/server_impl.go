@@ -169,7 +169,7 @@ func (rs *FlowServerImpl) GetRackInfoByID(
 	}
 
 	result := protobuf.RackTo(r)
-	if err := rs.populateTaskDerivedFields(ctx, []*pb.Rack{result}, nil); err != nil {
+	if err := rs.populateDerivedFields(ctx, []*pb.Rack{result}, nil); err != nil {
 		return nil, err
 	}
 	return &pb.GetRackInfoResponse{Rack: result}, nil
@@ -284,6 +284,11 @@ func (rs *FlowServerImpl) nvLinkDomainTo(ctx context.Context, domain *nicoapi.NV
 		if err := rs.populateTaskDerivedFields(ctx, nil, result.GetComponents()); err != nil {
 			return nil, err
 		}
+		domainID := domain.ID.String()
+		for _, c := range result.GetComponents() {
+			c.NvlDomainId = protobuf.UUIDTo(domain.ID)
+			c.NvlDomainExternalId = &domainID
+		}
 	}
 	return result, nil
 }
@@ -380,7 +385,7 @@ func (rs *FlowServerImpl) GetRackInfoBySerial(
 	}
 
 	result := protobuf.RackTo(r)
-	if err := rs.populateTaskDerivedFields(ctx, []*pb.Rack{result}, nil); err != nil {
+	if err := rs.populateDerivedFields(ctx, []*pb.Rack{result}, nil); err != nil {
 		return nil, err
 	}
 	return &pb.GetRackInfoResponse{Rack: result}, nil
@@ -680,12 +685,18 @@ func (rs *FlowServerImpl) GetComponentInfoByID(
 	}
 
 	result := protobuf.ComponentTo(c)
-	if err := rs.populateTaskDerivedFields(ctx, nil, []*pb.Component{result}); err != nil {
+	if err := rs.populateDerivedFields(ctx, nil, []*pb.Component{result}); err != nil {
 		return nil, err
+	}
+	rackResult := protobuf.RackTo(r)
+	if rackResult != nil {
+		if err := rs.populateNVLinkDomains(ctx, []*pb.Rack{rackResult}, nil); err != nil {
+			return nil, err
+		}
 	}
 	return &pb.GetComponentInfoResponse{
 		Component: result,
-		Rack:      protobuf.RackTo(r),
+		Rack:      rackResult,
 	}, nil
 }
 
@@ -742,12 +753,18 @@ func (rs *FlowServerImpl) GetComponentInfoBySerial(
 	}
 
 	result := protobuf.ComponentTo(c)
-	if err := rs.populateTaskDerivedFields(ctx, nil, []*pb.Component{result}); err != nil {
+	if err := rs.populateDerivedFields(ctx, nil, []*pb.Component{result}); err != nil {
 		return nil, err
+	}
+	rackResult := protobuf.RackTo(r)
+	if rackResult != nil {
+		if err := rs.populateNVLinkDomains(ctx, []*pb.Rack{rackResult}, nil); err != nil {
+			return nil, err
+		}
 	}
 	return &pb.GetComponentInfoResponse{
 		Component: result,
-		Rack:      protobuf.RackTo(r),
+		Rack:      rackResult,
 	}, nil
 }
 
@@ -819,7 +836,7 @@ func (rs *FlowServerImpl) GetListOfRacks(
 	for _, r := range racks {
 		results = append(results, protobuf.RackTo(r))
 	}
-	if err := rs.populateTaskDerivedFields(ctx, results, nil); err != nil {
+	if err := rs.populateDerivedFields(ctx, results, nil); err != nil {
 		return nil, err
 	}
 
@@ -1936,7 +1953,7 @@ func (rs *FlowServerImpl) GetComponents(
 	for _, c := range components {
 		results = append(results, protobuf.ComponentTo(c))
 	}
-	if err := rs.populateTaskDerivedFields(ctx, nil, results); err != nil {
+	if err := rs.populateDerivedFields(ctx, nil, results); err != nil {
 		return nil, err
 	}
 
