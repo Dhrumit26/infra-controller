@@ -26,7 +26,8 @@ use super::{
     read_accepted_definition, resume,
 };
 use crate::grpc::test_server::{Fault, FaultProvider, Gate, TestServer, bounded, pool, provider};
-use crate::grpc::{GrpcResourcePoolBackend, GrpcResourcePoolError, MAX_MESSAGE_BYTES};
+use crate::grpc::{GrpcResourcePoolBackend, GrpcResourcePoolError};
+use crate::provider::{MAX_MESSAGE_BYTES, ResourcePoolProvider};
 use crate::transaction::DATABASE_WAIT_TIMEOUT;
 use crate::value::ResourcePoolEligibility;
 
@@ -38,7 +39,7 @@ struct Harness {
     database: PgPool,
     binding: ResourcePoolBinding,
     server: TestServer,
-    backend: GrpcResourcePoolBackend,
+    backend: ResourcePoolProvider,
     provider: FaultProvider,
 }
 
@@ -62,7 +63,7 @@ impl Harness {
             database,
             binding,
             server,
-            backend,
+            backend: backend.into(),
             provider,
         }
     }
@@ -239,7 +240,10 @@ async fn initial_registration_reuses_the_winner_after_describe(database: PgPool)
     let harness = Harness::new(database, Fault::StallDescription(gate.clone())).await;
     let second_provider = FaultProvider::new(harness.provider.provider.clone(), Fault::None);
     let second_server = TestServer::start(second_provider.clone()).await;
-    let second_backend = GrpcResourcePoolBackend::new(second_server.endpoint.clone(), None)?;
+    let second_backend = ResourcePoolProvider::from(GrpcResourcePoolBackend::new(
+        second_server.endpoint.clone(),
+        None,
+    )?);
     let eligibility = eligibility();
     let mut first = Box::pin(define(
         &harness.database,
@@ -361,7 +365,26 @@ async fn lost_define_reply_resumes_saved_bytes_after_client_restart(
     ));
     assert_eq!(harness.latest().await, pending);
 
-    harness.backend = GrpcResourcePoolBackend::new(harness.server.endpoint.clone(), None)?;
+    // A pending request rejects a different provider kind before Describe or Define.
+    let mismatched_provider = FaultProvider::new(provider(), Fault::None);
+    let mismatched = ResourcePoolProvider::postgres(mismatched_provider.clone());
+    assert!(matches!(
+        resume(&harness.database, &mismatched, &harness.binding, 1).await,
+        Err(RegistrationError::Invalid(
+            "provider backend differs from the saved binding"
+        ))
+    ));
+    assert_eq!(harness.latest().await, pending);
+    assert_eq!(mismatched_provider.describe_calls.load(Ordering::SeqCst), 0);
+    assert!(
+        mismatched_provider
+            .define_requests
+            .lock()
+            .expect("definition requests lock")
+            .is_empty()
+    );
+
+    harness.backend = GrpcResourcePoolBackend::new(harness.server.endpoint.clone(), None)?.into();
     assert_eq!(
         bounded(resume(
             &harness.database,
@@ -454,7 +477,7 @@ async fn failed_acknowledgement_leaves_provider_acceptance_replayable(
     sqlx::query("ALTER TABLE resource_pool_registration DROP CONSTRAINT reject_acknowledgement")
         .execute(&harness.database)
         .await?;
-    harness.backend = GrpcResourcePoolBackend::new(harness.server.endpoint.clone(), None)?;
+    harness.backend = GrpcResourcePoolBackend::new(harness.server.endpoint.clone(), None)?.into();
     assert_eq!(
         bounded(define(
             &harness.database,
@@ -825,7 +848,20 @@ async fn invalid_registration_input_never_saves_or_defines(database: PgPool) -> 
             check: |error| {
                 matches!(
                     error,
-                    RegistrationError::Invalid("registration requires a named gRPC pool binding")
+                    RegistrationError::Invalid(
+                        "registration requires a named provider pool binding"
+                    )
+                )
+            },
+            ..defaults.clone()
+        },
+        Case {
+            name: "provider-backend-kind",
+            backend_kind: ResourcePoolBackendKind::Postgres,
+            check: |error| {
+                matches!(
+                    error,
+                    RegistrationError::Invalid("provider backend differs from the saved binding")
                 )
             },
             ..defaults.clone()
@@ -872,7 +908,10 @@ async fn invalid_registration_input_never_saves_or_defines(database: PgPool) -> 
         txn.commit().await?;
         let provider = FaultProvider::new(provider(), case.fault);
         let server = TestServer::start(provider.clone()).await;
-        let backend = GrpcResourcePoolBackend::new(server.endpoint.clone(), None)?;
+        let backend = ResourcePoolProvider::from(GrpcResourcePoolBackend::new(
+            server.endpoint.clone(),
+            None,
+        )?);
         let mut eligibility = eligibility();
         (case.change)(&mut binding, &mut eligibility);
         let error = bounded(define(
@@ -958,7 +997,7 @@ fn preparation_obeys_the_encoded_message_limit() {
                 assert!(!saved.accepted);
             }
             Err(RegistrationError::Invalid(reason)) if size > MAX_MESSAGE_BYTES => {
-                assert_eq!(reason, "definition exceeds the gRPC message size limit");
+                assert_eq!(reason, "definition exceeds the provider message size limit");
             }
             _ => panic!("unexpected preparation outcome for an encoded length of {size}"),
         }

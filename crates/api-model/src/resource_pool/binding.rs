@@ -16,7 +16,7 @@
  */
 
 //! Record which backend each resource pool uses, e.g. `vpc-vni` being backed
-//! by an Integrated or gRPC resource pool backend.
+//! by an Integrated, gRPC, or PostgreSQL resource pool backend.
 
 use std::fmt;
 
@@ -37,6 +37,19 @@ pub enum ResourcePoolBackendKind {
     Integrated,
     /// Allocate through a remote gRPC provider once remote activation is supported.
     Grpc,
+    /// Allocate through the in-process PostgreSQL provider.
+    Postgres,
+}
+
+impl ResourcePoolBackendKind {
+    /// `uses_provider` identifies allocations that commit separately from Core's
+    /// entity transaction and use its saved allocation and cleanup requests.
+    pub fn uses_provider(self) -> bool {
+        match self {
+            Self::Integrated => false,
+            Self::Grpc | Self::Postgres => true,
+        }
+    }
 }
 
 /// `ResourcePoolValueDomain` identifies the family of values a pool allocates.

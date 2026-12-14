@@ -11,13 +11,13 @@ use carbide_resource_pool_api::v1::{
 };
 use model::resource_pool::OwnerType;
 
-use super::GrpcResourcePoolError;
-use super::GrpcResourcePoolError::InvalidResponse;
+use super::ResourcePoolProviderError;
+use super::ResourcePoolProviderError::InvalidResponse;
 
 #[cfg(test)]
 mod tests;
 
-pub(super) fn describe(response: &DescribeResponse) -> Result<(), GrpcResourcePoolError> {
+pub(crate) fn describe(response: &DescribeResponse) -> Result<(), ResourcePoolProviderError> {
     if !is_valid_text(&response.authority_id) || !is_valid_text(&response.pool_id) {
         return Err(InvalidResponse(
             "provider and pool identities must be nonempty and contain no NUL",
@@ -29,10 +29,10 @@ pub(super) fn describe(response: &DescribeResponse) -> Result<(), GrpcResourcePo
     }
 }
 
-pub(super) fn allocate(
+pub(crate) fn allocate(
     request: &AllocateRequest,
     response: &AllocateResponse,
-) -> Result<(), GrpcResourcePoolError> {
+) -> Result<(), ResourcePoolProviderError> {
     let allocation = response
         .allocation
         .as_ref()
@@ -60,10 +60,10 @@ pub(super) fn allocate(
     Ok(())
 }
 
-pub(super) fn allocate_exact(
+pub(crate) fn allocate_exact(
     request: &AllocateExactRequest,
     response: &AllocateExactResponse,
-) -> Result<(), GrpcResourcePoolError> {
+) -> Result<(), ResourcePoolProviderError> {
     let allocation = response
         .allocation
         .as_ref()
@@ -82,10 +82,10 @@ pub(super) fn allocate_exact(
     Ok(())
 }
 
-pub(super) fn recover(
+pub(crate) fn recover(
     request: &RecoverRequest,
     response: &RecoverResponse,
-) -> Result<(), GrpcResourcePoolError> {
+) -> Result<(), ResourcePoolProviderError> {
     let identity = validate_echoed_identity(
         request.operation_identity.as_ref(),
         response.operation_identity.as_ref(),
@@ -125,10 +125,10 @@ pub(super) fn recover(
     }
 }
 
-pub(super) fn cancel(
+pub(crate) fn cancel(
     request: &CancelRequest,
     response: &CancelResponse,
-) -> Result<(), GrpcResourcePoolError> {
+) -> Result<(), ResourcePoolProviderError> {
     validate_echoed_identity(
         request.operation_identity.as_ref(),
         response.operation_identity.as_ref(),
@@ -143,10 +143,10 @@ pub(super) fn cancel(
     }
 }
 
-pub(super) fn lookup(
+pub(crate) fn lookup(
     request: &LookupRequest,
     response: &LookupResponse,
-) -> Result<(), GrpcResourcePoolError> {
+) -> Result<(), ResourcePoolProviderError> {
     let allocation = response
         .allocation
         .as_ref()
@@ -160,7 +160,7 @@ pub(super) fn lookup(
     Ok(())
 }
 
-pub(super) fn stats(response: &StatsResponse) -> Result<(), GrpcResourcePoolError> {
+pub(crate) fn stats(response: &StatsResponse) -> Result<(), ResourcePoolProviderError> {
     let stats = response
         .stats
         .as_ref()
@@ -183,7 +183,7 @@ pub(super) fn stats(response: &StatsResponse) -> Result<(), GrpcResourcePoolErro
 
 fn validate_allocation(
     allocation: &Allocation,
-) -> Result<&AllocationOperation, GrpcResourcePoolError> {
+) -> Result<&AllocationOperation, ResourcePoolProviderError> {
     let operation = allocation
         .operation
         .as_ref()
@@ -252,7 +252,7 @@ fn validate_allocation(
 fn validate_echoed_identity<'a>(
     expected: Option<&OperationIdentity>,
     echoed: Option<&'a OperationIdentity>,
-) -> Result<&'a OperationIdentity, GrpcResourcePoolError> {
+) -> Result<&'a OperationIdentity, ResourcePoolProviderError> {
     let echoed = echoed.ok_or(InvalidResponse("operation identity is required"))?;
     validate_pool(echoed.pool.as_ref())?;
     if !is_valid_text(&echoed.request_id) {
@@ -266,7 +266,7 @@ fn validate_echoed_identity<'a>(
     Ok(echoed)
 }
 
-fn validate_pool(pool: Option<&PoolBinding>) -> Result<(), GrpcResourcePoolError> {
+fn validate_pool(pool: Option<&PoolBinding>) -> Result<(), ResourcePoolProviderError> {
     let pool = pool.ok_or(InvalidResponse("pool binding is required"))?;
     if !is_valid_text(&pool.authority_id)
         || !is_valid_text(&pool.pool_id)

@@ -73,6 +73,7 @@ carbide-rack-controller = { path = "../rack-controller" }
 carbide-redfish = { path = "../redfish" }
 carbide-resource-pool = { path = "../resource-pool" }
 carbide-resource-pool-api = { path = "../resource-pool-api" }
+carbide-resource-pool-postgres = { path = "../resource-pool-postgres" }
 carbide-rpc = { path = "../rpc", features = ["sqlx", "model"] }
 carbide-secrets = { path = "../secrets" }
 carbide-site-explorer = { path = "../site-explorer" }

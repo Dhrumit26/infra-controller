@@ -22,11 +22,11 @@ use db::DatabaseError;
 use db::db_read::DbReader;
 use db::resource_pool::{binding as bindings, registration as storage};
 use model::resource_pool::registration::ResourcePoolRegistration;
-use model::resource_pool::{ResourcePoolBackendKind, ResourcePoolBinding};
+use model::resource_pool::{ResourcePoolBinding, ResourcePoolSelection};
 use prost::Message;
 use sqlx::PgPool;
 
-use crate::grpc::{GrpcResourcePoolBackend, GrpcResourcePoolError, MAX_MESSAGE_BYTES};
+use crate::provider::{MAX_MESSAGE_BYTES, ResourcePoolProvider, ResourcePoolProviderError};
 use crate::transaction::database_transaction;
 use crate::value::{ResourcePoolEligibility, ValueConversionError, wire_domain};
 
@@ -47,7 +47,7 @@ pub enum RegistrationError {
     Database(#[from] DatabaseError),
     /// The provider call failed, possibly after accepting the request.
     #[error(transparent)]
-    Provider(#[from] GrpcResourcePoolError),
+    Provider(#[from] ResourcePoolProviderError),
     /// The supplied eligibility contains a malformed entry.
     #[error(transparent)]
     Value(#[from] ValueConversionError),
@@ -64,6 +64,35 @@ pub enum RegistrationError {
     /// Waiting stopped; the saved request or acknowledgement may still have committed.
     #[error("resource pool registration deadline exceeded")]
     DeadlineExceeded,
+}
+
+/// `preflight` checks a first selection before Core persists its binding or seed.
+/// It only reads provider metadata. The eventual registration still saves its
+/// complete request before sending `Define`, and rechecks the provider identity.
+pub async fn preflight(
+    backend: &ResourcePoolProvider,
+    selection: &ResourcePoolSelection,
+    eligibility: &ResourcePoolEligibility,
+) -> Result<(), RegistrationError> {
+    // UUIDs have a fixed encoded length. This value only sizes the prospective
+    // first request; the binding writer assigns the actual identity.
+    let binding = ResourcePoolBinding {
+        binding_id: uuid::Uuid::nil(),
+        pool_name: selection.pool_name.clone(),
+        value_domain: selection.value_domain,
+        backend_name: selection.backend_name.clone(),
+        backend_kind: selection.backend_kind,
+        authority_id: selection.authority_id.clone(),
+        remote_pool: selection.remote_pool.clone(),
+    };
+    tokio::time::timeout(REGISTRATION_TIMEOUT, async {
+        check_eligibility(backend, &binding, eligibility)?;
+        let pool = describe_binding(backend, &binding).await?;
+        prepare(&binding, pool, None, None, eligibility)?;
+        Ok(())
+    })
+    .await
+    .map_err(|_| RegistrationError::DeadlineExceeded)?
 }
 
 /// `define` saves and sends a complete remote pool definition, returning it only
@@ -83,23 +112,13 @@ pub enum RegistrationError {
 /// request available to `resume`. No database transaction spans provider I/O.
 pub async fn define(
     database: &PgPool,
-    backend: &GrpcResourcePoolBackend,
+    backend: &ResourcePoolProvider,
     binding: &ResourcePoolBinding,
     previous_revision: Option<i64>,
     eligibility: &ResourcePoolEligibility,
 ) -> Result<v1::DefineRequest, RegistrationError> {
     tokio::time::timeout(REGISTRATION_TIMEOUT, async {
-        check_binding(binding)?;
-        if eligibility.domain != binding.value_domain || eligibility.entries.is_empty() {
-            return Err(RegistrationError::Invalid(
-                "eligibility must match the pool's value domain and contain entries",
-            ));
-        }
-        for entry in &eligibility.entries {
-            entry
-                .validate(wire_domain(eligibility.domain))
-                .map_err(|error| ValueConversionError::Wire(Box::new(error)))?;
-        }
+        check_eligibility(backend, binding, eligibility)?;
 
         // Reject a stale binding before Describe so it never reaches the provider.
         let mut txn = database_transaction(database).await?;
@@ -123,24 +142,7 @@ pub async fn define(
             if previous_revision.is_some() {
                 return Err(RegistrationError::Conflict);
             }
-            // Keep the large gRPC future out of the surrounding async stack.
-            let description = Box::pin(backend.describe(v1::DescribeRequest {
-                pool_alias: binding.remote_pool.clone(),
-            }))
-            .await?;
-            if description.authority_id != binding.authority_id
-                || description.value_domain != wire_domain(binding.value_domain) as i32
-            {
-                return Err(RegistrationError::Invalid(
-                    "provider identity or value domain differs from the binding",
-                ));
-            }
-            v1::PoolBinding {
-                authority_id: description.authority_id,
-                pool_id: description.pool_id,
-                binding_id: binding.binding_id.to_string(),
-                logical_pool: binding.pool_name.clone(),
-            }
+            describe_binding(backend, binding).await?
         };
 
         let mut txn = database_transaction(database).await?;
@@ -172,12 +174,17 @@ pub async fn define(
 /// revision to read its saved state.
 pub async fn resume(
     database: &PgPool,
-    backend: &GrpcResourcePoolBackend,
+    backend: &ResourcePoolProvider,
     binding: &ResourcePoolBinding,
     revision: i64,
 ) -> Result<v1::DefineRequest, RegistrationError> {
     tokio::time::timeout(REGISTRATION_TIMEOUT, async {
         check_binding(binding)?;
+        if binding.backend_kind != backend.kind() {
+            return Err(RegistrationError::Invalid(
+                "provider backend differs from the saved binding",
+            ));
+        }
         let mut txn = database_transaction(database).await?;
         let stored = storage::load(txn.as_pgconn(), binding.binding_id, revision)
             .await?
@@ -258,6 +265,56 @@ pub(crate) async fn read_accepted_definition(
         .transpose()
 }
 
+/// `check_eligibility` keeps preflight and saved registration on the same checks.
+fn check_eligibility(
+    backend: &ResourcePoolProvider,
+    binding: &ResourcePoolBinding,
+    eligibility: &ResourcePoolEligibility,
+) -> Result<(), RegistrationError> {
+    check_binding(binding)?;
+    if binding.backend_kind != backend.kind() {
+        return Err(RegistrationError::Invalid(
+            "provider backend differs from the saved binding",
+        ));
+    }
+    if eligibility.domain != binding.value_domain || eligibility.entries.is_empty() {
+        return Err(RegistrationError::Invalid(
+            "eligibility must match the pool's value domain and contain entries",
+        ));
+    }
+    for entry in &eligibility.entries {
+        entry
+            .validate(wire_domain(eligibility.domain))
+            .map_err(|error| ValueConversionError::Wire(Box::new(error)))?;
+    }
+    Ok(())
+}
+
+/// `describe_binding` verifies the configured identity without changing provider state.
+async fn describe_binding(
+    backend: &ResourcePoolProvider,
+    binding: &ResourcePoolBinding,
+) -> Result<v1::PoolBinding, RegistrationError> {
+    // Keep the large gRPC future out of the surrounding async stack.
+    let description = Box::pin(backend.describe(v1::DescribeRequest {
+        pool_alias: binding.remote_pool.clone(),
+    }))
+    .await?;
+    if description.authority_id != binding.authority_id
+        || description.value_domain != wire_domain(binding.value_domain) as i32
+    {
+        return Err(RegistrationError::Invalid(
+            "provider identity or value domain differs from the binding",
+        ));
+    }
+    Ok(v1::PoolBinding {
+        authority_id: description.authority_id,
+        pool_id: description.pool_id,
+        binding_id: binding.binding_id.to_string(),
+        logical_pool: binding.pool_name.clone(),
+    })
+}
+
 /// `PreparedRegistration` distinguishes a saved retry from a request to insert.
 enum PreparedRegistration {
     Existing(ResourcePoolRegistration),
@@ -310,10 +367,10 @@ fn prepare(
         value_domain: wire_domain(binding.value_domain) as i32,
         eligibility: eligibility.entries.clone(),
     };
-    // Do not save a request the shared gRPC client will always reject as too large.
+    // Both provider transports use the same bound for saved definitions.
     if request.encoded_len() > MAX_MESSAGE_BYTES {
         return Err(RegistrationError::Invalid(
-            "definition exceeds the gRPC message size limit",
+            "definition exceeds the provider message size limit",
         ));
     }
     Ok(PreparedRegistration::New(ResourcePoolRegistration {
@@ -328,7 +385,7 @@ fn prepare(
 /// or failed commit leaves the original request available for an identical retry.
 async fn send(
     database: &PgPool,
-    backend: &GrpcResourcePoolBackend,
+    backend: &ResourcePoolProvider,
     binding: &ResourcePoolBinding,
     stored: ResourcePoolRegistration,
 ) -> Result<v1::DefineRequest, RegistrationError> {
@@ -370,13 +427,13 @@ fn decode(
 
 /// `check_binding` keeps Integrated pools and empty provider identities out of registration.
 fn check_binding(binding: &ResourcePoolBinding) -> Result<(), RegistrationError> {
-    if binding.backend_kind != ResourcePoolBackendKind::Grpc
+    if !binding.backend_kind.uses_provider()
         || binding.pool_name.is_empty()
         || binding.authority_id.is_empty()
         || binding.remote_pool.is_empty()
     {
         return Err(RegistrationError::Invalid(
-            "registration requires a named gRPC pool binding",
+            "registration requires a named provider pool binding",
         ));
     }
     Ok(())

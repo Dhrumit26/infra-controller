@@ -1186,7 +1186,7 @@ pub async fn pool_has_rows(conn: impl DbReader<'_>, name: &str) -> Result<bool, 
 
 /// Reconcile declared pool definitions against what was previously seeded.
 /// Each declared pool is classified by its saved snapshot and whether it has
-/// inventory rows or a remote gRPC binding. Either makes the pool present below.
+/// inventory rows or a provider binding. Either makes the pool present below.
 ///
 ///   1. **New** (no snapshot, pool absent): seed and snapshot.
 ///   2. **Backfill** (no snapshot, pool present): record the snapshot only.
@@ -1212,7 +1212,7 @@ pub async fn reconcile_pool_defs(
     let remote_pools: HashSet<_> = binding::all(&mut *txn)
         .await?
         .into_iter()
-        .filter(|pool| pool.backend_kind == ResourcePoolBackendKind::Grpc)
+        .filter(|pool| pool.backend_kind.uses_provider())
         .map(|pool| pool.pool_name)
         .collect();
 
@@ -1742,7 +1742,7 @@ where
     for name in &pool_names {
         match binding::load(&mut *conn, name).await? {
             Some(ResourcePoolBinding {
-                backend_kind: ResourcePoolBackendKind::Grpc,
+                backend_kind: ResourcePoolBackendKind::Grpc | ResourcePoolBackendKind::Postgres,
                 binding_id,
                 ..
             }) => {
@@ -3347,7 +3347,6 @@ mod tests {
         use model::resource_pool::{ResourcePoolSelection, ResourcePoolValueDomain};
 
         let loopback = ResourcePool::<IpAddr>::new(LOOPBACK_IP.to_owned(), ValueType::Ipv4);
-        let vlan = ResourcePool::<i16>::new(VLANID.to_owned(), ValueType::Integer);
         let vni = ResourcePool::<i32>::new(VNI.to_owned(), ValueType::Integer);
         let mut txn = pool.txn_begin().await?;
         populate(&loopback, &mut txn, vec!["192.0.2.1".parse()?], true).await?;
@@ -3367,91 +3366,108 @@ mod tests {
             },
         )
         .await?;
-        let remote = binding::bind_or_verify(
-            &mut txn,
-            &ResourcePoolSelection {
-                pool_name: VLANID.to_owned(),
-                value_domain: ResourcePoolValueDomain::Integer,
-                backend_name: Some("provider".to_owned()),
-                backend_kind: ResourcePoolBackendKind::Grpc,
-                authority_id: "test-authority".to_owned(),
-                remote_pool: "tenant-vlans".to_owned(),
-            },
-        )
-        .await?;
-        // Leftover local capacity must not make this remote binding ready.
-        populate(&vlan, &mut txn, vec![44], true).await?;
         txn.commit().await?;
-        assert_eq!(stats(&pool, VLANID).await?.free, 1);
-        let with_local_vlan = resource_pool_inventory(&pool).await?;
-
-        let Err(error) =
-            create_common_pools(&mut PgPoolReader::from(pool.clone()), HashSet::new()).await
-        else {
-            panic!("a remote mandatory pool needs an accepted definition");
-        };
-        assert_eq!(
-            error.to_string(),
-            "remote resource pool 'vlan-id' has no accepted definition"
-        );
-        assert_eq!(resource_pool_inventory(&pool).await?, with_local_vlan);
-
-        let mut txn = pool.txn_begin().await?;
-        registration::lock_binding(&mut txn, remote.binding_id).await?;
-        registration::insert(
-            &mut txn,
-            &ResourcePoolRegistration {
-                binding_id: remote.binding_id,
-                revision: 1,
-                // Request decoding belongs to registration's caller. This DB
-                // test exercises only the persisted acceptance decision.
-                request: vec![1, 2, 3],
-                accepted: false,
-            },
-        )
-        .await?;
-        txn.commit().await?;
-
-        let Err(error) =
-            create_common_pools(&mut PgPoolReader::from(pool.clone()), HashSet::new()).await
-        else {
-            panic!("a pending definition does not make a remote pool ready");
-        };
-        assert_eq!(
-            error.to_string(),
-            "remote resource pool 'vlan-id' has no accepted definition"
-        );
-        assert_eq!(resource_pool_inventory(&pool).await?, with_local_vlan);
-
-        // A pending successor must not hide the accepted revision, and remote
-        // readiness must not depend on any remaining local values.
-        let mut txn = pool.txn_begin().await?;
-        registration::lock_binding(&mut txn, remote.binding_id).await?;
-        registration::acknowledge(&mut txn, remote.binding_id, 1).await?;
-        registration::insert(
-            &mut txn,
-            &ResourcePoolRegistration {
-                binding_id: remote.binding_id,
-                revision: 2,
-                request: vec![4, 5, 6],
-                accepted: false,
-            },
-        )
-        .await?;
-        sqlx::query("DELETE FROM resource_pool WHERE name = $1")
-            .bind(VLANID)
-            .execute(txn.as_mut())
+        for (backend_kind, pool_name) in [
+            (ResourcePoolBackendKind::Grpc, VLANID),
+            (ResourcePoolBackendKind::Postgres, VPC_VNI),
+        ] {
+            let mut txn = pool.txn_begin().await?;
+            let remote = binding::bind_or_verify(
+                &mut txn,
+                &ResourcePoolSelection {
+                    pool_name: pool_name.to_owned(),
+                    value_domain: ResourcePoolValueDomain::Integer,
+                    backend_name: Some("provider".to_owned()),
+                    backend_kind,
+                    authority_id: "test-authority".to_owned(),
+                    remote_pool: pool_name.to_owned(),
+                },
+            )
             .await?;
-        txn.commit().await?;
-        let without_local_vlan = resource_pool_inventory(&pool).await?;
-        create_common_pools(&mut PgPoolReader::from(pool.clone()), HashSet::new()).await?;
-        assert_eq!(resource_pool_inventory(&pool).await?, without_local_vlan);
-        let remote_rows: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM resource_pool WHERE name = $1")
-                .bind(VLANID)
-                .fetch_one(&pool)
+            // Leftover local capacity must not make this provider binding ready.
+            sqlx::query("DELETE FROM resource_pool WHERE name = $1")
+                .bind(pool_name)
+                .execute(txn.as_mut())
                 .await?;
-        assert_eq!(remote_rows, 0);
+            populate(
+                &ResourcePool::<i32>::new(pool_name.to_owned(), ValueType::Integer),
+                &mut txn,
+                vec![44],
+                true,
+            )
+            .await?;
+            txn.commit().await?;
+            assert_eq!(stats(&pool, pool_name).await?.free, 1);
+            let with_local_values = resource_pool_inventory(&pool).await?;
+
+            let Err(error) =
+                create_common_pools(&mut PgPoolReader::from(pool.clone()), HashSet::new()).await
+            else {
+                panic!("a remote mandatory pool needs an accepted definition");
+            };
+            assert_eq!(
+                error.to_string(),
+                format!("remote resource pool '{pool_name}' has no accepted definition")
+            );
+            assert_eq!(resource_pool_inventory(&pool).await?, with_local_values);
+
+            let mut txn = pool.txn_begin().await?;
+            registration::lock_binding(&mut txn, remote.binding_id).await?;
+            registration::insert(
+                &mut txn,
+                &ResourcePoolRegistration {
+                    binding_id: remote.binding_id,
+                    revision: 1,
+                    // Request decoding belongs to registration's caller. This DB
+                    // test exercises only the persisted acceptance decision.
+                    request: vec![1, 2, 3],
+                    accepted: false,
+                },
+            )
+            .await?;
+            txn.commit().await?;
+
+            let Err(error) =
+                create_common_pools(&mut PgPoolReader::from(pool.clone()), HashSet::new()).await
+            else {
+                panic!("a pending definition does not make a remote pool ready");
+            };
+            assert_eq!(
+                error.to_string(),
+                format!("remote resource pool '{pool_name}' has no accepted definition")
+            );
+            assert_eq!(resource_pool_inventory(&pool).await?, with_local_values);
+
+            // A pending successor must not hide the accepted revision, and remote
+            // readiness must not depend on any remaining local values.
+            let mut txn = pool.txn_begin().await?;
+            registration::lock_binding(&mut txn, remote.binding_id).await?;
+            registration::acknowledge(&mut txn, remote.binding_id, 1).await?;
+            registration::insert(
+                &mut txn,
+                &ResourcePoolRegistration {
+                    binding_id: remote.binding_id,
+                    revision: 2,
+                    request: vec![4, 5, 6],
+                    accepted: false,
+                },
+            )
+            .await?;
+            sqlx::query("DELETE FROM resource_pool WHERE name = $1")
+                .bind(pool_name)
+                .execute(txn.as_mut())
+                .await?;
+            txn.commit().await?;
+            let without_local_values = resource_pool_inventory(&pool).await?;
+            create_common_pools(&mut PgPoolReader::from(pool.clone()), HashSet::new()).await?;
+            assert_eq!(resource_pool_inventory(&pool).await?, without_local_values);
+            let remote_rows: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM resource_pool WHERE name = $1")
+                    .bind(pool_name)
+                    .fetch_one(&pool)
+                    .await?;
+            assert_eq!(remote_rows, 0);
+        }
 
         // Acceptance does not bypass the retained Integrated capacity check.
         let mut txn = pool.txn_begin().await?;

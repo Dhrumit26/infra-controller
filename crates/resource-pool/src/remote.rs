@@ -36,7 +36,7 @@ use model::resource_pool::remote::{
     AllocationAssignment, AllocationFailureCode, AllocationResult, AllocationSelection,
     CleanupConfirmation, CompletionAuthority, RemoteAllocationParameters, RemoteAllocationRequest,
 };
-use model::resource_pool::{ResourcePoolBackendKind, ResourcePoolBinding, ResourcePoolValueDomain};
+use model::resource_pool::{ResourcePoolBinding, ResourcePoolValueDomain};
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
@@ -45,13 +45,13 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use v1::operation_status::State;
 
-use crate::grpc::{GrpcResourcePoolBackend, GrpcResourcePoolError};
+use crate::provider::{ResourcePoolProvider, ResourcePoolProviderError};
 use crate::transaction::{DATABASE_WAIT_TIMEOUT, database_transaction};
 use crate::value::{ResourcePoolEligibility, ValueConversionError};
 
 // Match the client's 32 admitted calls without adding a waiting queue. One
 // coordinator permit covers database work, provider calls, and retry backoff.
-const MAX_OPERATIONS: usize = 32;
+const MAX_OPERATIONS: usize = crate::provider::MAX_IN_FLIGHT;
 const FOREGROUND_ROUNDS: usize = 3;
 const FOREGROUND_TIMEOUT: Duration = Duration::from_secs(30);
 const RECONCILE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -69,14 +69,14 @@ struct RecoveryCursor {
 }
 
 /// `RemoteResourcePool` executes requests for one known provider authority.
-/// Clones share admission capacity and the provider's connection pool.
+/// Clones share admission capacity and the provider handle.
 #[derive(Clone)]
 pub struct RemoteResourcePool {
     pool: PgPool,
     instrumentation: carbide_instrument::Instrumentation,
     work_locks: WorkLockManagerHandle,
     authority_id: String,
-    provider: GrpcResourcePoolBackend,
+    provider: ResourcePoolProvider,
     operations: Arc<Semaphore>,
 }
 
@@ -92,7 +92,7 @@ pub enum RemoteResourcePoolError {
     Storage(Box<storage::RemoteAllocationError>),
     /// A provider call failed; its source retains the protocol status.
     #[error(transparent)]
-    Provider(#[from] GrpcResourcePoolError),
+    Provider(#[from] ResourcePoolProviderError),
     /// The operation lease could not be acquired.
     #[error(transparent)]
     Acquire(#[from] AcquireLockError),
@@ -147,14 +147,14 @@ impl RemoteResourcePool {
         instrumentation: carbide_instrument::Instrumentation,
         work_locks: WorkLockManagerHandle,
         authority_id: String,
-        provider: GrpcResourcePoolBackend,
+        provider: impl Into<ResourcePoolProvider>,
     ) -> Self {
         Self {
             pool,
             instrumentation,
             work_locks,
             authority_id,
-            provider,
+            provider: provider.into(),
             operations: Arc::new(Semaphore::new(MAX_OPERATIONS)),
         }
     }
@@ -165,9 +165,8 @@ impl RemoteResourcePool {
         &self.authority_id
     }
 
-    /// `provider` borrows the shared client used to register this provider's pools.
-    /// Registration and allocation therefore use the same connection and credentials.
-    pub fn provider(&self) -> &GrpcResourcePoolBackend {
+    /// `provider` borrows the handle shared by registration and allocation.
+    pub fn provider(&self) -> &ResourcePoolProvider {
         &self.provider
     }
 
@@ -585,7 +584,7 @@ impl RemoteResourcePool {
             _ => {}
         }
         let status = match self.recover(record).await {
-            Err(RemoteResourcePoolError::Provider(GrpcResourcePoolError::InvalidResponse(
+            Err(RemoteResourcePoolError::Provider(ResourcePoolProviderError::InvalidResponse(
                 reason,
             ))) => {
                 self.request_cancel(work_lock, record.allocation_id).await?;
@@ -723,7 +722,7 @@ impl RemoteResourcePool {
             "pool binding is missing",
         ))?;
         if binding.binding_id != binding_id
-            || binding.backend_kind != ResourcePoolBackendKind::Grpc
+            || binding.backend_kind != self.provider.kind()
             || binding.authority_id != self.authority_id
         {
             return Err(RemoteResourcePoolError::InvalidRecord(
@@ -988,7 +987,7 @@ impl RemoteResourcePool {
 impl RemoteResourcePoolError {
     fn provider_code(&self) -> Option<tonic::Code> {
         match self {
-            Self::Provider(GrpcResourcePoolError::Rpc(error)) => Some(error.code()),
+            Self::Provider(ResourcePoolProviderError::Rpc(error)) => Some(error.code()),
             _ => None,
         }
     }
@@ -1042,9 +1041,9 @@ fn remaining(deadline: Instant) -> Result<Duration, RemoteResourcePoolError> {
 }
 
 fn call<T>(
-    future: impl Future<Output = Result<T, GrpcResourcePoolError>>,
+    future: impl Future<Output = Result<T, ResourcePoolProviderError>>,
 ) -> impl Future<Output = Result<T, RemoteResourcePoolError>> {
-    // Keep the large gRPC future out of the coordinator's nested stack frames.
+    // Keep the provider future out of the coordinator's nested stack frames.
     // Box it before creating the async block so even an unpolled call stays small.
     let future = Box::pin(future);
     async move { future.await.map_err(Into::into) }
@@ -1070,15 +1069,15 @@ where
     }
 }
 
-fn retryable(error: &GrpcResourcePoolError) -> bool {
+fn retryable(error: &ResourcePoolProviderError) -> bool {
     // Each retry recovers the saved operation before deciding whether allocation
     // can be resent. Tonic can report transport failures as `Internal`, `Unknown`,
     // or `Cancelled`; none proves the provider rejected the operation.
     match error {
-        GrpcResourcePoolError::Connect(_)
-        | GrpcResourcePoolError::Busy
-        | GrpcResourcePoolError::DeadlineExceeded => true,
-        GrpcResourcePoolError::Rpc(error) => matches!(
+        ResourcePoolProviderError::Connect(_)
+        | ResourcePoolProviderError::Busy
+        | ResourcePoolProviderError::DeadlineExceeded => true,
+        ResourcePoolProviderError::Rpc(error) => matches!(
             error.code(),
             tonic::Code::Unavailable
                 | tonic::Code::DeadlineExceeded

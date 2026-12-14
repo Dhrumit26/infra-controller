@@ -669,7 +669,7 @@ pub(crate) fn provider() -> LocalProvider {
     .expect("create provider inventory")
 }
 
-pub(super) fn definition() -> DefineRequest {
+pub(crate) fn definition() -> DefineRequest {
     DefineRequest {
         pool: Some(pool()),
         eligibility_revision: "initial".into(),
@@ -685,7 +685,7 @@ pub(super) fn definition() -> DefineRequest {
     }
 }
 
-pub(super) fn operation(request_id: &str) -> AllocationOperation {
+pub(crate) fn operation(request_id: &str) -> AllocationOperation {
     AllocationOperation {
         pool: Some(pool()),
         request_id: request_id.into(),

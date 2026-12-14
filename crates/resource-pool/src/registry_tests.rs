@@ -787,16 +787,38 @@ async fn remote_resolution_rejects_local_inventory_and_mismatched_runtime(
         .fetch_one(&database)
         .await?;
 
-    for (name, authority, expected_inventory_conflict) in [
+    for (name, authority, backend_kind, expected_inventory_conflict) in [
         // A matching provider cannot take over existing local values.
-        (legacy.name(), "provider-a", true),
+        (
+            legacy.name(),
+            "provider-a",
+            ResourcePoolBackendKind::Grpc,
+            true,
+        ),
         // A lookup key cannot disguise the runtime's different authority.
-        (legacy.name(), "provider-b", false),
+        (
+            legacy.name(),
+            "provider-b",
+            ResourcePoolBackendKind::Grpc,
+            false,
+        ),
+        // Matching authority IDs cannot substitute a different backend kind.
+        (
+            legacy.name(),
+            "provider-a",
+            ResourcePoolBackendKind::Postgres,
+            false,
+        ),
         // No inventory remains, but the unbound seed still belongs to Integrated.
-        (snapshot_pool, "provider-a", true),
+        (
+            snapshot_pool,
+            "provider-a",
+            ResourcePoolBackendKind::Grpc,
+            true,
+        ),
     ] {
         let selection = ResourcePoolSelection {
-            backend_kind: ResourcePoolBackendKind::Grpc,
+            backend_kind,
             authority_id: authority.to_owned(),
             remote_pool: "tenant-vnis".to_owned(),
             ..integrated_selection(name, ResourcePoolValueDomain::Integer)

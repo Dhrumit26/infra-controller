@@ -27,24 +27,11 @@ use super::{
     CredentialFile, GrpcResourcePoolConfigError, GrpcResourcePoolError, ResourcePoolTlsConfig,
     validate_endpoint,
 };
+use crate::provider::{CALL_TIMEOUT, MAX_IN_FLIGHT, MAX_MESSAGE_BYTES};
 
-// One provider attempt must leave time inside the REST activity's 40-second
-// budget (`rest-api/common/pkg/util/workflow.go`) for Core to save its result
-// and return. These bounds do not expire a reservation; a slower provider can
-// still finish and be queried with Recover.
+// Connection setup has a shorter budget than the shared provider call.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const CALL_TIMEOUT: Duration = Duration::from_secs(10);
-
-// Match tonic's normal receive limit in both directions. Definitions stay
-// compact; neither credential files nor a provider reply can grow without bound.
-pub(crate) const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PEM_BYTES: u64 = 256 * 1024;
-
-// Share 32 slots across clones to bound memory and provider concurrency. Excess
-// calls return Busy immediately; each admitted call keeps its slot through the
-// complete response. Credential refresh is serialized, and waiting for its lock
-// consumes the same call budget as connecting and receiving the response.
-const MAX_IN_FLIGHT: usize = 32;
 
 type Client = ResourcePoolClient<TraceInjectService<Channel>>;
 

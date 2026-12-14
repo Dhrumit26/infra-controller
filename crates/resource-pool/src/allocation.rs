@@ -19,9 +19,7 @@ use model::resource_pool::remote::{
     AllocationAssignment, AllocationOwner, AllocationSelection, CompletionAuthority,
     ProviderRouteTargetPolicy, RemoteAllocationRequest, RemotePoolIdentity,
 };
-use model::resource_pool::{
-    OwnerType, ResourcePool, ResourcePoolBackendKind, ResourcePoolValueDomain,
-};
+use model::resource_pool::{OwnerType, ResourcePool, ResourcePoolValueDomain};
 use sqlx::PgPool;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -373,7 +371,7 @@ where
                     },
                 });
             }
-            ResourcePoolBackend::Grpc(remote) => remote,
+            ResourcePoolBackend::Provider(remote) => remote,
         };
         let binding = binding::load(&mut **txn, self.pool.name())
             .await?
@@ -381,7 +379,7 @@ where
                 kind: "resource pool binding",
                 id: self.pool.name().to_owned(),
             })?;
-        if binding.backend_kind != ResourcePoolBackendKind::Grpc
+        if binding.backend_kind != remote.provider().kind()
             || binding.authority_id != remote.authority_id()
             || binding.value_domain != ResourcePoolValueDomain::from(self.pool.value_type)
         {

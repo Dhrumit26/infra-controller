@@ -533,10 +533,25 @@ impl RemotePoolFixture {
         source: PoolDefinitionSource,
         initial_definitions: &HashMap<String, ResourcePoolDef>,
     ) -> eyre::Result<Vec<CapturedLog>> {
-        let mut monitor = ResourcePoolMonitor::new(
-            self.env.pool.clone(),
-            &self.env.config.resource_pool_backends,
-        )?;
+        let mut monitor = self
+            .cancel
+            .run_until_cancelled(async {
+                let monitor = ResourcePoolMonitor::new(
+                    self.env.pool.clone(),
+                    &self.env.config.resource_pool_backends,
+                    &self.selections,
+                    source,
+                )
+                .await?;
+                if matches!(source, PoolDefinitionSource::SeedConfiguration) {
+                    monitor
+                        .preflight_new(&self.selections, &self.definitions, initial_definitions)
+                        .await?;
+                }
+                Ok::<_, eyre::Report>(monitor)
+            })
+            .await
+            .ok_or_else(|| eyre::eyre!("resource pool preparation cancelled"))??;
         let mut txn = self.env.pool.txn_begin().await?;
         let registry = monitor
             .resolve_registry(
