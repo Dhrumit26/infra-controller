@@ -149,7 +149,7 @@ func (s *Session) ResolveGeneratedResource(
 		item, err = s.Resolver.SelectFromItems(label, items)
 		return item, true, err
 	}
-	matches := matchingGeneratedResourceItems(descriptor, items, value)
+	matches := matchingGeneratedResourceItems(items, value)
 	if len(matches) > 1 {
 		return nil, true, fmt.Errorf(
 			"ambiguous %s %q matches %d resources; use an exact ID",
@@ -165,24 +165,15 @@ func (s *Session) ResolveGeneratedResource(
 	return nil, true, fmt.Errorf("no %s matching %q found", descriptor.ResourceType, value)
 }
 
-// matchingGeneratedResourceItems matches value against item IDs, then names.
-// NVLink domain IDs can differ only in case, so domains match exactly; other
-// resources match case-insensitively.
-func matchingGeneratedResourceItems(
-	descriptor GeneratedResourceDescriptor,
-	items []NamedItem,
-	value string,
-) []NamedItem {
-	equal := strings.EqualFold
-	if descriptor.ResourceType == "domain" {
-		equal = func(a, b string) bool { return a == b }
-	}
+// matchingGeneratedResourceItems matches value against item IDs, then names,
+// ignoring case.
+func matchingGeneratedResourceItems(items []NamedItem, value string) []NamedItem {
 	var idMatches []NamedItem
 	var nameMatches []NamedItem
 	for i := range items {
-		if equal(items[i].ID, value) {
+		if strings.EqualFold(items[i].ID, value) {
 			idMatches = append(idMatches, items[i])
-		} else if equal(items[i].Name, value) {
+		} else if strings.EqualFold(items[i].Name, value) {
 			nameMatches = append(nameMatches, items[i])
 		}
 	}

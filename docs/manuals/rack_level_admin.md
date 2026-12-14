@@ -224,6 +224,7 @@ an on-demand Core NVOS activity alone does not select that barrier.
 
 - [GET /v2/org/{org}/nico/domain/nvlink](api:GET/v2/org/:org/nico/domain/nvlink): Retrieve NVLink Domains in the specified Site.
 - [GET /v2/org/{org}/nico/domain/nvlink/{id}](api:GET/v2/org/:org/nico/domain/nvlink/:id): Retrieve an NVLink Domain by its ID.
+- [DELETE /v2/org/{org}/nico/domain/nvlink/{id}](api:DELETE/v2/org/:org/nico/domain/nvlink/:id): Ask NICo Core to delete an NVLink Domain.
 - [PATCH /v2/org/{org}/nico/domain/nvlink/power](api:PATCH/v2/org/:org/nico/domain/nvlink/power): Control power for explicitly selected NVLink Domains.
 - [PATCH /v2/org/{org}/nico/domain/nvlink/{id}/power](api:PATCH/v2/org/:org/nico/domain/nvlink/:id/power): Control power for one NVLink Domain.
 - [PATCH /v2/org/{org}/nico/domain/nvlink/firmware](api:PATCH/v2/org/:org/nico/domain/nvlink/firmware): Update firmware for explicitly selected NVLink Domains.
@@ -235,10 +236,9 @@ Provider Admins can submit a switch reset through
 [POST /tray/{id}/factory-reset](api:POST/v2/org/:org/nico/tray/:id/factory-reset)
 or reset an NVLink Domain's switches through
 [POST /domain/nvlink/{id}/factory-reset](api:POST/v2/org/:org/nico/domain/nvlink/:id/factory-reset).
-For a Domain reset, get the `id` from the
-[REST Domain inventory](api:GET/v2/org/:org/nico/domain/nvlink). Set
-`includeComponents=true` to verify the switch membership. The UUID returned by
-the Core `nvlink-domain` CLI identifies a separate declaration record.
+For a Domain reset, use the Domain UUID that the Core `nvlink-domain` CLI or the
+[REST Domain inventory](api:GET/v2/org/:org/nico/domain/nvlink) returns. Set
+`includeComponents=true` to verify the switch membership.
 
 Both endpoints require `siteId`, a Registered Site that belongs to the provider,
 and ingested switches. The case-sensitive `target` is required and has no default.

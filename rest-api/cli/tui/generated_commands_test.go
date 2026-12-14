@@ -1501,8 +1501,7 @@ func TestResolveGeneratedPathParameters(t *testing.T) {
 	}
 }
 
-func TestResolveGeneratedResource_MatchesCaseByResourceType(t *testing.T) {
-	const domains = `[{"id":"domain-a"},{"id":"Domain-A"}]`
+func TestResolveGeneratedResource_MatchesCaseInsensitively(t *testing.T) {
 	tests := []struct {
 		name         string
 		command      string
@@ -1512,16 +1511,14 @@ func TestResolveGeneratedResource_MatchesCaseByResourceType(t *testing.T) {
 		wantErr      string
 	}{
 		{
-			name: "NVLink domain lowercase ID", command: "domain get",
-			listResponse: domains, value: "domain-a", wantID: "domain-a",
+			name: "NVLink domain UUID in another case", command: "domain get",
+			listResponse: `[{"id":"6f1c2b3a-0d4e-4f5a-8b6c-7d8e9f0a1b2c"}]`,
+			value:        "6F1C2B3A-0D4E-4F5A-8B6C-7D8E9F0A1B2C", wantID: "6f1c2b3a-0d4e-4f5a-8b6c-7d8e9f0a1b2c",
 		},
 		{
-			name: "NVLink domain mixed-case ID", command: "domain get",
-			listResponse: domains, value: "Domain-A", wantID: "Domain-A",
-		},
-		{
-			name: "NVLink domain ID in another case", command: "domain get",
-			listResponse: domains, value: "DOMAIN-A", wantErr: `no domain matching "DOMAIN-A"`,
+			name: "unmatched NVLink domain", command: "domain get",
+			listResponse: `[{"id":"6f1c2b3a-0d4e-4f5a-8b6c-7d8e9f0a1b2c"}]`,
+			value:        "group-01", wantErr: `no domain matching "group-01"`,
 		},
 		{
 			name: "expected rack group name in another case", command: "expected-rack-group get",
