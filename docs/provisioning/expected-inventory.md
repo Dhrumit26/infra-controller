@@ -52,6 +52,17 @@ treats the declaration as the source of truth and does not check it against the
 hardware, so partial declarations can unexpectedly shift slot assignments. See
 [Managed Domain creation](https://github.com/dsx-ai-factory/infra-controller/blob/main/crates/api-core/src/cfg/README.md#managed-domain-creation).
 
+For groups declared without positions, run
+[`scripts/backfill-rack-group-positions.py`](https://github.com/dsx-ai-factory/infra-controller/blob/main/scripts/backfill-rack-group-positions.py)
+against the Core database. In each rack, it assigns the sorted slot numbers of
+the discovered compute trays and switches to the rack's Compute and Switch
+members by type, writing each position as the slot number plus `--base`
+(default `10`, the GB200 NVL72 layout). It skips and reports a rack whose
+member counts do not match its discovered trays, whose trays lack or share a
+slot number, whose lowest compute slot is not 1, or whose members are already
+partly positioned. It prints the plan and writes only with `--apply`. Run it
+with `--help` for the full options.
+
 Component rack placement is optional, so non-rack hosts do not need a synthetic
 rack or group. For rack-managed equipment, keep the component's rack association
 and physical placement consistent with the group declaration. The REST record

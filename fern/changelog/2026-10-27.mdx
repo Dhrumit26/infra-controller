@@ -55,7 +55,7 @@ Builds containing [PR #10393](https://github.com/dsx-ai-factory/infra-controller
 - Rack `nvLinkDomainIds` lists the Domains with a discovered member in the Rack. Tray `nvLinkDomainId` is the Domain whose discovered members include the Tray, or `null`.
 - [Delete an NVLink Domain](api:DELETE/v2/org/:org/nico/domain/nvlink/:id) asks Core to delete it and returns HTTP `202`.
 - Power, firmware, and factory-reset operations on a Domain act on its discovered members. They are rejected while the Domain is being deleted or while a member has not been discovered or ingested.
-- Upgrading Flow removes the Domains it derived from rack groups.
+- Upgrading Flow removes the Domains it derived from rack groups. To have Core create a default Domain for each rack group instead, enable `managed_domain` and give every Compute and Switch member a `position`. For groups declared without positions, `scripts/backfill-rack-group-positions.py` derives them from the discovered trays' slot numbers.
 
 ### Service VPC interfaces for DPU Extension Services
 

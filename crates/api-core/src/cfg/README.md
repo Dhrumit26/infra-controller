@@ -873,7 +873,7 @@ With the top-level `managed_domain` key set to `true`, Core creates a default NV
 
 - **Slot numbering:** In each rack, the lowest Compute `position` becomes slot 1. Compute and Switch members keep their offsets from it. PowerShelf members are ignored. An expected rack group is the declared source of truth, so declare the rack's full layout. Partial declarations can unexpectedly shift slot assignments, and Core does not check them against the hardware.
 - **Interval:** Each pass runs every `controller.iteration_time` (default `30s`).
-- **Skipped groups:** Core skips a group and retries it on later passes while a Compute or Switch member has no `position`, a rack has a Switch but no Compute, a rack also belongs to another group, or the group has no Compute or Switch member.
+- **Skipped groups:** Core skips a group and retries it on later passes while a Compute or Switch member has no `position`, a rack has a Switch but no Compute, a rack also belongs to another group, or the group has no Compute or Switch member. To fill missing positions from discovered trays, see [Expected Rack Groups](../../../../docs/provisioning/expected-inventory.md).
 - **Existing Domains:** Core never changes them.
 - **After deletion:** After the group's last Domain finishes deletion, the next pass creates a new default Domain. Set `managed_domain` to `false` before replacing a default Domain with custom ones.
 - **Disabling:** Setting `managed_domain` to `false` stops creation and does not delete any Domain.
