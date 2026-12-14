@@ -230,6 +230,13 @@ an on-demand Core NVOS activity alone does not select that barrier.
 - [PATCH /v2/org/{org}/nico/domain/nvlink/firmware](api:PATCH/v2/org/:org/nico/domain/nvlink/firmware): Update firmware for explicitly selected NVLink Domains.
 - [PATCH /v2/org/{org}/nico/domain/nvlink/{id}/firmware](api:PATCH/v2/org/:org/nico/domain/nvlink/:id/firmware): Update firmware for one NVLink Domain.
 
+Deleting a Domain releases its member trays. A Domain in maintenance first
+withdraws the device requests that have not started; backend jobs already
+submitted run to completion. When `managed_domain` is enabled, which the
+`nico-api` Helm chart sets by default, Core then creates a new default Domain
+for the rack group. To stop managing a rack group as a Domain, remove the
+rack group instead.
+
 ### Switch Factory Reset
 
 Provider Admins can submit a switch reset through
