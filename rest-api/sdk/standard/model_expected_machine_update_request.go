@@ -43,7 +43,7 @@ type ExpectedMachineUpdateRequest struct {
 	SkuId NullableString `json:"skuId,omitempty"`
 	// Optional rack identifier for this component
 	RackId NullableString `json:"rackId,omitempty"`
-	// Optional BMC IP address (IPv4 or IPv6). A non-empty address sets the value and pre-allocates a reserved IP for the BMC. It must not be unspecified, multicast, or IPv4 limited broadcast. An empty string clears the value. Omission or null preserves the current value.
+	// A nonempty IPv4 or IPv6 address selects `Auto` and preallocates that address for the BMC. The address must not be unspecified, multicast, or IPv4 limited broadcast. An empty string clears the address only if the resulting policy allows DHCP. Omission or null leaves the top-level address out of the update.  PATCH does not accept a standalone `bmcIpAllocation`. To select an explicit policy, use the `HostBmc` declaration in `interfaces`.
 	BmcIpAddress NullableString `json:"bmcIpAddress,omitempty"`
 	// Display name for this component
 	Name NullableString `json:"name,omitempty"`
