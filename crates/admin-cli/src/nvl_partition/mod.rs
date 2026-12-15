@@ -32,9 +32,10 @@ pub(crate) enum Cmd {
 groups limit (disruptive). The partition monitor removes the partition's GPUs from it and \
 creates a new partition at the limit for its hosts' rack, or GPU chassis for hosts without a \
 rack ID (see `logical-partition set-multicast-limit`). A partition spanning several racks gets \
-the limit of the lowest rack ID that has one, so changing another of its racks' limits and \
-recreating it keeps the same limit, while its GPUs still lose NVLink connectivity until the \
-new partition is created."
+the limit of the lowest rack ID that has one. Changing the limit of a rack that sorts after \
+that one leaves the recreated partition's limit unchanged, while its GPUs still lose NVLink \
+connectivity until the new partition is created; setting a limit on a rack that sorts before \
+it changes the limit."
     )]
     Recreate(recreate::Args),
 }

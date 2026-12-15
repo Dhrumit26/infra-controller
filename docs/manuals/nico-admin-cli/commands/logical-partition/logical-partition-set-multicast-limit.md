@@ -22,8 +22,9 @@ partition on one rack, or on one GPU chassis for hosts without a rack
 ID. A host with a rack ID uses its rack's limit, never its chassis's; a
 host whose rack or chassis has no limit gets the default. A physical
 partition spanning several racks (a multi-rack NVLink domain) gets the
-limit of the lowest rack ID that has one, racks before chassis serials;
-changing another of its racks' limits doesn't change it. Running
+limit of the lowest rack ID that has one, racks before chassis serials.
+Changing the limit of a rack that sorts after that one doesn't change
+it; setting a limit on a rack that sorts before it does. Running
 partitions keep their limit until recreated with `nvl-partition
 recreate`.
 
