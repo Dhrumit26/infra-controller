@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -25,6 +26,8 @@ type GeneratedResourceDescriptor struct {
 	ScopeParameter     string
 	FreeFormReason     string
 	RegisteredSiteOnly bool
+	// AllowMAC preserves an explicit hardware address before inventory has an ID.
+	AllowMAC bool
 }
 
 // CanonicalGeneratedResourceType derives the resolver key for an OpenAPI
@@ -74,6 +77,11 @@ func GeneratedPathResourceDescriptor(commandName, parameter string) GeneratedRes
 	}
 
 	switch {
+	case commandName == "site routing-profile-definition get" && parameter == "profileName":
+		descriptor.ResourceType = "site-routing-profile-definition"
+		descriptor.ScopeParameter = "siteId"
+	case (commandName == "tray firmware-state get" || commandName == "tray power-state get") && parameter == "id":
+		descriptor.AllowMAC = true
 	case commandName == "allocation constraint update" && strings.EqualFold(parameter, "allocationConstraintId"):
 		descriptor.ResourceType = "allocation-constraint"
 		descriptor.ParentParameter = "allocationId"
@@ -126,6 +134,12 @@ func (s *Session) ResolveGeneratedResource(
 		return nil, false, fmt.Errorf("interactive session is required")
 	}
 	if value != "" {
+		if descriptor.AllowMAC {
+			_, parseErr := net.ParseMAC(value)
+			if parseErr == nil {
+				return &NamedItem{ID: value}, true, nil
+			}
+		}
 		switch descriptor.ResourceType {
 		case "machine-label-key", "expected-machine-label-key", "machine-chassis":
 			// Explicit keys and chassis IDs don't depend on discovery and
@@ -138,7 +152,10 @@ func (s *Session) ResolveGeneratedResource(
 		return nil, supported, err
 	}
 
-	value = strings.TrimSpace(value)
+	// Configured routing profile names are exact map keys, including whitespace.
+	if descriptor.ResourceType != "site-routing-profile-definition" {
+		value = strings.TrimSpace(value)
+	}
 	if value == "" {
 		if s.Resolver == nil {
 			return nil, true, fmt.Errorf(
@@ -149,7 +166,7 @@ func (s *Session) ResolveGeneratedResource(
 		item, err = s.Resolver.SelectFromItems(label, items)
 		return item, true, err
 	}
-	matches := matchingGeneratedResourceItems(items, value)
+	matches := matchingGeneratedResourceItems(descriptor, items, value)
 	if len(matches) > 1 {
 		return nil, true, fmt.Errorf(
 			"ambiguous %s %q matches %d resources; use an exact ID",
@@ -165,15 +182,24 @@ func (s *Session) ResolveGeneratedResource(
 	return nil, true, fmt.Errorf("no %s matching %q found", descriptor.ResourceType, value)
 }
 
-// matchingGeneratedResourceItems matches value against item IDs, then names,
-// ignoring case.
-func matchingGeneratedResourceItems(items []NamedItem, value string) []NamedItem {
+// matchingGeneratedResourceItems matches value against item IDs, then names.
+// Configured routing profile names are case-sensitive;
+// other resources match case-insensitively.
+func matchingGeneratedResourceItems(
+	descriptor GeneratedResourceDescriptor,
+	items []NamedItem,
+	value string,
+) []NamedItem {
+	equal := strings.EqualFold
+	if descriptor.ResourceType == "site-routing-profile-definition" {
+		equal = func(a, b string) bool { return a == b }
+	}
 	var idMatches []NamedItem
 	var nameMatches []NamedItem
 	for i := range items {
-		if strings.EqualFold(items[i].ID, value) {
+		if equal(items[i].ID, value) {
 			idMatches = append(idMatches, items[i])
-		} else if strings.EqualFold(items[i].Name, value) {
+		} else if equal(items[i].Name, value) {
 			nameMatches = append(nameMatches, items[i])
 		}
 	}
@@ -198,6 +224,13 @@ func (s *Session) GeneratedResourceItems(
 		return nil, false, nil
 	}
 	switch descriptor.ResourceType {
+	case "site-routing-profile-definition":
+		siteID := strings.TrimSpace(resolvedValues[descriptor.ScopeParameter])
+		if siteID == "" {
+			siteID = strings.TrimSpace(s.Scope.SiteID)
+		}
+		items, err := s.fetchSiteRoutingProfileDefinitionsForSite(ctx, siteID)
+		return items, true, err
 	case "allocation-constraint":
 		parent, err := requiredResolvedValue(descriptor, resolvedValues)
 		if err != nil {
@@ -319,6 +352,31 @@ func (s *Session) fetchNVLinkDomainsForSite(ctx context.Context, siteID string) 
 			Name: name, ID: str(domain, "id"),
 			Extra: map[string]string{"siteId": siteID},
 			Raw:   domain,
+		}
+	}
+	return items, nil
+}
+
+func (s *Session) fetchSiteRoutingProfileDefinitions(ctx context.Context) ([]NamedItem, error) {
+	return s.fetchSiteRoutingProfileDefinitionsForSite(ctx, strings.TrimSpace(s.Scope.SiteID))
+}
+
+func (s *Session) fetchSiteRoutingProfileDefinitionsForSite(ctx context.Context, siteID string) ([]NamedItem, error) {
+	if siteID == "" {
+		return nil, fmt.Errorf("siteId must be resolved before Site routing profile definitions")
+	}
+	profiles, err := s.fetchAll(ctx, apiPath(s, "site/routing-profile"), map[string]string{"siteId": siteID})
+	if err != nil {
+		return nil, err
+	}
+	items := make([]NamedItem, len(profiles))
+	for i, profile := range profiles {
+		name := str(profile, "name")
+		items[i] = NamedItem{
+			Name:  name,
+			ID:    name,
+			Extra: map[string]string{"siteId": siteID},
+			Raw:   profile,
 		}
 	}
 	return items, nil

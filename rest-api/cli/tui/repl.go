@@ -703,7 +703,7 @@ func matchGeneratedAutocompleteItem(
 	items []NamedItem,
 	value string,
 ) (NamedItem, bool) {
-	matches := matchingGeneratedResourceItems(items, value)
+	matches := matchingGeneratedResourceItems(descriptor, items, value)
 	if len(matches) == 1 {
 		return matches[0], true
 	}
