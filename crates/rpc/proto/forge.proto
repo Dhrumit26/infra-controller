@@ -1411,6 +1411,15 @@ service Forge {
   rpc DeleteNVLinkLogicalPartition(NVLinkLogicalPartitionDeletionRequest) returns (NVLinkLogicalPartitionDeletionResult);
   // Find all Logical partitions under a specified tenant
   rpc NVLinkLogicalPartitionsForTenant(TenantSearchQuery) returns (NVLinkLogicalPartitionList);
+  // Set or clear the multicast groups limit of a logical partition's physical
+  // partitions on one rack, or for hosts without a rack, one GPU chassis. Admin
+  // only. Applies when each physical partition is next created; running NMX-C
+  // partitions keep their limit.
+  rpc SetNVLinkLogicalPartitionMulticastGroupsLimit(SetNVLinkLogicalPartitionMulticastGroupsLimitRequest) returns (NVLinkLogicalPartition);
+  // Delete a physical partition's record so the partition monitor recreates its
+  // NMX-C partition with the logical partition's current settings. Admin only.
+  // NVLink traffic for the partition's GPUs stops until it is recreated.
+  rpc RecreateNVLinkPartition(RecreateNVLinkPartitionRequest) returns (google.protobuf.Empty);
   // Get position related information for machines
   rpc GetMachinePositionInfo(MachinePositionQuery) returns (MachinePositionInfoList);
 
@@ -11008,6 +11017,9 @@ message NVLinkPartition {
   string nmx_m_id = 3;
   common.NVLinkDomainId domain_uuid = 4;
   common.NVLinkLogicalPartitionId logical_partition_id = 5;
+  // The multicast groups limit the NMX-C partition was created with. Unset when
+  // it was created before NICo recorded the limit.
+  optional uint32 multicast_groups_limit = 6;
 }
 
 message NVLinkPartitionList {
@@ -11047,11 +11059,8 @@ message NVLinkLogicalPartitionConfig {
   Metadata metadata = 1;
   // The ID of tenant that NVLPartition belong to
   string tenant_organization_id = 2;
-  // When true, each physical partition of this logical partition is created with a
-  // multicast groups limit proportional to the number of GPUs assigned to it in that
-  // NVLink domain, instead of the flat default. Unset on create means false; unset on
-  // update leaves the stored value unchanged.
-  optional bool scale_multicast_with_gpu_count = 3;
+  reserved 3;
+  reserved "scale_multicast_with_gpu_count";
 }
 
 // Describe the status and applied configuration of an Logical Partition
@@ -11072,6 +11081,25 @@ message NVLinkLogicalPartition {
   NVLinkLogicalPartitionStatus status = 4;
 
   google.protobuf.Timestamp created = 5;
+
+  // Multicast groups limits an admin set for this logical partition's physical
+  // partitions on single racks, sorted by rack ID. Racks not listed get the
+  // default. Set only through SetNVLinkLogicalPartitionMulticastGroupsLimit.
+  repeated RackMulticastGroupsLimit rack_multicast_groups_limits = 6;
+
+  // Like rack_multicast_groups_limits, for hosts without a rack, keyed by GPU
+  // chassis serial and sorted by it.
+  repeated ChassisMulticastGroupsLimit chassis_multicast_groups_limits = 7;
+
+  message RackMulticastGroupsLimit {
+    common.RackId rack_id = 1;
+    uint32 multicast_groups_limit = 2;
+  }
+
+  message ChassisMulticastGroupsLimit {
+    string chassis_serial = 1;
+    uint32 multicast_groups_limit = 2;
+  }
 }
 
 message NVLinkLogicalPartitionList {
@@ -15588,4 +15616,26 @@ message NicFirmwareDispatchStatus {
     // such an attempt it requires manual intervention.
     optional google.protobuf.Timestamp reconcile_after = 5;
   }
+}
+
+message SetNVLinkLogicalPartitionMulticastGroupsLimitRequest {
+  common.NVLinkLogicalPartitionId id = 1;
+  // A multiple of 4, at most 1024. Unset clears the limit, so new physical
+  // partitions in the scope get the default.
+  optional uint32 multicast_groups_limit = 2;
+  // Where the limit applies. Required. A host is in the scope of its rack if it
+  // has one, else of its GPU chassis. A physical partition spanning several
+  // scopes (a multi-rack NVLink domain) gets the limit of the lowest one with a
+  // limit, racks before chassis. Setting a limit requires a rack or chassis NICo
+  // knows; clearing one does not.
+  oneof scope {
+    // A rack with an active rack record, or one some machine is in.
+    common.RackId rack_id = 3;
+    // A GPU chassis serial with an NMX-C endpoint (nvlink_nmxc_endpoints).
+    string chassis_serial = 4;
+  }
+}
+
+message RecreateNVLinkPartitionRequest {
+  common.NVLinkPartitionId id = 1;
 }

@@ -70,7 +70,6 @@ impl TryFrom<rpc_forge::NvLinkLogicalPartitionConfig> for LogicalPartitionConfig
         Ok(LogicalPartitionConfig {
             metadata: conf.metadata.unwrap_or_default().try_into()?,
             tenant_organization_id,
-            scale_multicast_with_gpu_count: conf.scale_multicast_with_gpu_count.unwrap_or(false),
         })
     }
 }
@@ -81,7 +80,6 @@ impl TryFrom<LogicalPartitionConfig> for rpc_forge::NvLinkLogicalPartitionConfig
         Ok(rpc_forge::NvLinkLogicalPartitionConfig {
             metadata: Some(src.metadata.into()),
             tenant_organization_id: src.tenant_organization_id.to_string(),
-            scale_multicast_with_gpu_count: Some(src.scale_multicast_with_gpu_count),
         })
     }
 }
@@ -114,7 +112,6 @@ impl TryFrom<LogicalPartition> for rpc_forge::NvLinkLogicalPartition {
                 .into(),
             ),
             tenant_organization_id: src.tenant_organization_id.to_string(),
-            scale_multicast_with_gpu_count: Some(src.scale_multicast_with_gpu_count),
         };
 
         Ok(rpc_forge::NvLinkLogicalPartition {
@@ -123,6 +120,26 @@ impl TryFrom<LogicalPartition> for rpc_forge::NvLinkLogicalPartition {
             status,
             config: Some(config),
             created: Some(src.created.into()),
+            rack_multicast_groups_limits: src
+                .rack_multicast_groups_limits
+                .into_iter()
+                .map(|(rack_id, multicast_groups_limit)| {
+                    rpc_forge::nv_link_logical_partition::RackMulticastGroupsLimit {
+                        rack_id: Some(rack_id),
+                        multicast_groups_limit,
+                    }
+                })
+                .collect(),
+            chassis_multicast_groups_limits: src
+                .chassis_serial_multicast_groups_limits
+                .into_iter()
+                .map(|(chassis_serial, multicast_groups_limit)| {
+                    rpc_forge::nv_link_logical_partition::ChassisMulticastGroupsLimit {
+                        chassis_serial,
+                        multicast_groups_limit,
+                    }
+                })
+                .collect(),
         })
     }
 }

@@ -17,6 +17,7 @@
 
 mod create;
 mod delete;
+mod set_multicast_limit;
 mod show;
 
 use clap::Parser;
@@ -31,4 +32,15 @@ pub(crate) enum Cmd {
     Create(create::Args),
     #[clap(about = "Delete logical partition")]
     Delete(delete::Args),
+    #[clap(
+        about = "Set the multicast groups limit for new physical partitions",
+        long_about = "Set the multicast groups limit for new physical partitions of a logical \
+partition on one rack, or on one GPU chassis for hosts without a rack ID. A host with a rack \
+ID uses its rack's limit, never its chassis's; a host whose rack or chassis has no limit gets \
+the default. A physical partition spanning several racks (a multi-rack NVLink domain) gets \
+the limit of the lowest rack ID that has one, racks before chassis serials; changing another \
+of its racks' limits doesn't change it. Running partitions keep their limit until recreated \
+with `nvl-partition recreate`."
+    )]
+    SetMulticastLimit(set_multicast_limit::Args),
 }

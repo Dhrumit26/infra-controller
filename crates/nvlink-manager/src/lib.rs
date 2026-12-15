@@ -67,13 +67,12 @@ use metrics::{
     NvlPartitionMonitorStageFinished, NvlinkUnhealthyAlertWrite, NvlinkUnhealthyAlertWriteFailed,
 };
 use model::hardware_info::{HardwareInfo, MachineNvLinkInfo, NvLinkGpu};
-use model::instance::config::nvlink::InstanceNvLinkConfig;
 use model::instance::status::SyncState;
 use model::instance::status::nvlink::InstanceNvLinkStatus;
 use model::machine::machine_search_config::MachineSearchConfig;
 use model::machine::nvlink::{MachineNvLinkGpuStatusObservation, MachineNvLinkStatusObservation};
 use model::machine::{HostHealthConfig, LoadSnapshotOptions, ManagedHostStateSnapshot};
-use model::nvl_logical_partition::LogicalPartition;
+use model::nvl_logical_partition::{LogicalPartition, MulticastGroupsLimitScope};
 use model::nvl_partition::{NvlPartition, NvlPartitionName};
 use rack_alert::{RackAlertAction, RackUnreachableTracker, nmxc_unreachable_report};
 use sqlx::PgPool;
@@ -97,57 +96,15 @@ const NMX_C_PARTITION_MULTICAST_GROUPS_LIMIT: u32 = 56;
 /// multiple of 4.
 const TRAY_PARTITION_MULTICAST_GROUPS_LIMIT: u32 = 16;
 
-/// Multicast groups limit for a tenant partition whose logical partition scales its limit
-/// with GPU count: `floor(3.55 * gpus) * 4`, the allocation NVIDIA documents for GB200 and
-/// GB300 partitions. The result is always a multiple of 4, and the limits of all partitions
-/// in a 72-GPU domain never add up to more than its 1024 groups.
-fn scaled_multicast_groups_limit(assigned_gpus: usize) -> u32 {
-    let gpus = u32::try_from(assigned_gpus).unwrap_or(u32::MAX);
-    (gpus.saturating_mul(355) / 100).saturating_mul(4)
-}
-
-/// Counts, per logical partition, the GPUs whose instance NVLink config names it.
-///
-/// This is the size a scaled multicast groups limit is computed from. It comes from the
-/// desired state and not from the GPUs in a create request, which only carries the GPUs
-/// that are outside every partition during that pass.
-fn assigned_gpus_by_logical_partition<'a>(
-    instance_nvlink_configs: impl IntoIterator<Item = &'a InstanceNvLinkConfig>,
-) -> HashMap<NvLinkLogicalPartitionId, usize> {
-    let mut assigned = HashMap::new();
-    for nvlink_config in instance_nvlink_configs {
-        for gpu_config in &nvlink_config.gpu_configs {
-            if let Some(logical_partition_id) = gpu_config.logical_partition_id {
-                *assigned.entry(logical_partition_id).or_default() += 1;
-            }
-        }
+/// The multicast groups limit to request for a new NMX-C partition: tray default
+/// partitions get their own limit, tenant partitions the admin-set limit of their
+/// logical partition, or the flat default without one.
+fn requested_multicast_groups_limit(is_tray_partition: bool, admin_limit: Option<u32>) -> u32 {
+    if is_tray_partition {
+        TRAY_PARTITION_MULTICAST_GROUPS_LIMIT
+    } else {
+        admin_limit.unwrap_or(NMX_C_PARTITION_MULTICAST_GROUPS_LIMIT)
     }
-    assigned
-}
-
-/// The hosts whose instances count towards a physical partition in `domain_uuid`: the
-/// group being reconciled, plus the hosts other groups reconcile whose stored NVLink
-/// info names the same domain. Chassis groups can share one NVLink domain, and a
-/// physical partition spans the domain, not the group.
-fn hosts_in_nvlink_domain<'a>(
-    domain_uuid: NvLinkDomainId,
-    group_snapshots: &'a HashMap<HostMachineId, ManagedHostStateSnapshot>,
-    all_snapshots: &'a HashMap<HostMachineId, ManagedHostStateSnapshot>,
-) -> impl Iterator<Item = &'a ManagedHostStateSnapshot> {
-    group_snapshots.values().chain(
-        all_snapshots
-            .iter()
-            .filter(move |(machine_id, snapshot)| {
-                !group_snapshots.contains_key(*machine_id)
-                    && snapshot
-                        .host_snapshot
-                        .status
-                        .nvlink_info
-                        .as_ref()
-                        .is_some_and(|info| info.domain_uuid == domain_uuid)
-            })
-            .map(|(_, snapshot)| snapshot),
-    )
 }
 
 /// Idle time between two partition monitor iterations.
@@ -196,6 +153,17 @@ fn managed_host_chassis_serial(snapshot: &ManagedHostStateSnapshot) -> Option<St
                 .filter(|serial| !serial.is_empty())
                 .map(str::to_string)
         })
+}
+
+/// Where a host's admin-set multicast groups limits are looked up: its rack if it
+/// has one, else its GPU chassis serial (the key rackless hosts are grouped by).
+fn host_multicast_groups_limit_scope(
+    snapshot: &ManagedHostStateSnapshot,
+) -> Option<MulticastGroupsLimitScope> {
+    match &snapshot.host_snapshot.rack_id {
+        Some(rack_id) => Some(MulticastGroupsLimitScope::Rack(rack_id.clone())),
+        None => managed_host_chassis_serial(snapshot).map(MulticastGroupsLimitScope::ChassisSerial),
+    }
 }
 
 type ManagedHostsByChassisSerial<'a> = HashMap<String, Vec<&'a ManagedHostStateSnapshot>>;
@@ -531,9 +499,9 @@ struct NmxcPartitionOperation {
     gpu_uids: Vec<u64>,
     name: String,
     db_partition_id: Option<NvLinkPartitionId>,
-    /// Only meaningful for `Create`. When queued: the limit to request for a partition
-    /// whose logical partition scales its limit with GPU count, `None` for the flat
-    /// default. Once the create has succeeded: the limit NMX-C accepted.
+    /// Only meaningful for `Create`. When queued: the admin-set limit of the partition's
+    /// logical partition, `None` for the flat default. Once the create has succeeded:
+    /// the limit NMX-C accepted.
     multicast_groups_limit: Option<u32>,
 }
 
@@ -641,6 +609,8 @@ enum GpuAction {
 struct GpuProcessingContext {
     gpu_guid: u64,
     domain_uuid: NvLinkDomainId,
+    /// Where the GPU's host looks up admin-set multicast groups limits.
+    multicast_groups_limit_scope: Option<MulticastGroupsLimitScope>,
     logical_partition_id: Option<NvLinkLogicalPartitionId>,
     partition_id: Option<NvLinkPartitionId>,
     partition_name: String,
@@ -652,6 +622,7 @@ impl Default for GpuProcessingContext {
         Self {
             gpu_guid: 0,
             domain_uuid: NvLinkDomainId::default(),
+            multicast_groups_limit_scope: None,
             logical_partition_id: None,
             partition_id: None,
             partition_name: "".to_string(),
@@ -665,12 +636,14 @@ pub struct PartitionProcessingContext {
     nmx_c_partitions: HashMap<libnmxc::nmxc_model::PartitionId, PartitionInfo>,
     /// Every logical partition by id, with whether it is marked as deleted.
     logical_partition_deleted: HashMap<NvLinkLogicalPartitionId, bool>,
-    /// Logical partitions whose physical partitions scale their multicast groups limit
-    /// with GPU count.
-    scaled_multicast_logical_partitions: HashSet<NvLinkLogicalPartitionId>,
-    /// GPUs assigned to each logical partition by the instances of every host in this
-    /// group's NVLink domain.
-    assigned_gpus: HashMap<NvLinkLogicalPartitionId, usize>,
+    /// Admin-set multicast groups limits by logical partition and scope. Logical
+    /// partitions without one are absent.
+    multicast_groups_limits:
+        HashMap<NvLinkLogicalPartitionId, BTreeMap<MulticastGroupsLimitScope, u32>>,
+    /// For each queued create, keyed like the create (logical partition and domain),
+    /// the scopes of the hosts of its GPUs. The lowest one with a limit picks it.
+    create_scopes:
+        HashMap<(NvLinkLogicalPartitionId, NvLinkDomainId), BTreeSet<MulticastGroupsLimitScope>>,
     db_nvl_partitions: HashMap<u32, NvlPartition>, // NMX-C partition ID to NvlPartition
     machine_nvlink_info: HashMap<HostMachineId, Option<MachineNvLinkInfo>>,
     gpu_to_partition_map: HashMap<u64, PartitionInfo>, // GPU UID to NMX-C partition
@@ -859,10 +832,27 @@ impl PartitionProcessingContext {
             .iter()
             .map(|p| (p.id, model::nvl_logical_partition::is_marked_as_deleted(p)))
             .collect();
-        let scaled_multicast_logical_partitions = db_nvl_logical_partitions
+        let multicast_groups_limits = db_nvl_logical_partitions
             .iter()
-            .filter(|p| p.scale_multicast_with_gpu_count)
-            .map(|p| p.id)
+            .map(|p| {
+                let racks = p
+                    .rack_multicast_groups_limits
+                    .iter()
+                    .map(|(rack_id, limit)| {
+                        (MulticastGroupsLimitScope::Rack(rack_id.clone()), *limit)
+                    });
+                let chassis =
+                    p.chassis_serial_multicast_groups_limits
+                        .iter()
+                        .map(|(serial, limit)| {
+                            (
+                                MulticastGroupsLimitScope::ChassisSerial(serial.clone()),
+                                *limit,
+                            )
+                        });
+                (p.id, racks.chain(chassis).collect::<BTreeMap<_, _>>())
+            })
+            .filter(|(_, limits)| !limits.is_empty())
             .collect();
         let db_nvl_partitions = db_nvl_partitions
             .into_iter()
@@ -871,8 +861,8 @@ impl PartitionProcessingContext {
         Self {
             nmx_c_partitions,
             logical_partition_deleted,
-            scaled_multicast_logical_partitions,
-            assigned_gpus: HashMap::new(),
+            multicast_groups_limits,
+            create_scopes: HashMap::new(),
             db_nvl_partitions,
             machine_nvlink_info,
             gpu_to_partition_map: gpu_map,
@@ -1404,6 +1394,18 @@ impl PartitionProcessingContext {
         Ok(())
     }
 
+    /// The admin-set limit for a create of `logical_partition_id`'s GPUs whose
+    /// hosts are in `scopes`: that of the lowest scope with a limit, or `None` for
+    /// the default.
+    fn admin_multicast_groups_limit(
+        &self,
+        logical_partition_id: NvLinkLogicalPartitionId,
+        scopes: Option<&BTreeSet<MulticastGroupsLimitScope>>,
+    ) -> Option<u32> {
+        let limits = self.multicast_groups_limits.get(&logical_partition_id)?;
+        scopes?.iter().find_map(|scope| limits.get(scope)).copied()
+    }
+
     // Handle GPU addition to a logical partition when no other partitions exist in the logical partition.
     fn handle_gpu_addition_new_partition(
         &mut self,
@@ -1414,23 +1416,27 @@ impl PartitionProcessingContext {
                 "Logical partition ID is required for GPU addition to new partition".to_string(),
             ));
         };
+        // A create spanning racks (a multi-rack NVLink domain) takes the limit of
+        // the lowest of its GPUs' scopes that has one, so a limit on any of its
+        // racks applies, whatever order its GPUs are scanned in.
+        let create_key = (logical_partition_id, ctx.domain_uuid);
+        if let Some(scope) = &ctx.multicast_groups_limit_scope {
+            self.create_scopes
+                .entry(create_key)
+                .or_default()
+                .insert(scope.clone());
+        }
+        let multicast_groups_limit = self.admin_multicast_groups_limit(
+            logical_partition_id,
+            self.create_scopes.get(&create_key),
+        );
         let operation = NmxcPartitionOperation {
             domain_uuid: Some(ctx.domain_uuid),
             operation_type: NmxcPartitionOperationType::Create,
             gpu_uids: vec![ctx.gpu_guid],
             name: format!("{}{}", logical_partition_id, ctx.gpu_guid),
             db_partition_id: None,
-            multicast_groups_limit: self
-                .scaled_multicast_logical_partitions
-                .contains(&logical_partition_id)
-                .then(|| {
-                    scaled_multicast_groups_limit(
-                        self.assigned_gpus
-                            .get(&logical_partition_id)
-                            .copied()
-                            .unwrap_or_default(),
-                    )
-                }),
+            multicast_groups_limit,
         };
 
         self.nmx_c_operations
@@ -1441,6 +1447,7 @@ impl PartitionProcessingContext {
                     .find(|op| op.domain_uuid.unwrap_or_default() == ctx.domain_uuid)
                 {
                     op.gpu_uids.push(ctx.gpu_guid);
+                    op.multicast_groups_limit = multicast_groups_limit;
                 } else {
                     ops.push(operation.clone());
                 }
@@ -1620,8 +1627,6 @@ struct CheckPartitionsInput<'a> {
     machine_nvlink_info: HashMap<HostMachineId, Option<MachineNvLinkInfo>>,
     managed_host_snapshots: HashMap<HostMachineId, ManagedHostStateSnapshot>,
     nvlink_info_db_updates: Vec<(HostMachineId, MachineNvLinkInfo)>,
-    /// GPUs assigned to each logical partition across the whole NVLink domain.
-    assigned_gpus: HashMap<NvLinkLogicalPartitionId, usize>,
 }
 
 /// What one group's partition check left behind.
@@ -2722,16 +2727,6 @@ impl NvlPartitionMonitor {
             .cloned()
             .collect();
 
-        let assigned_gpus = assigned_gpus_by_logical_partition(
-            hosts_in_nvlink_domain(
-                domain_uuid,
-                &managed_host_snapshots_domain,
-                all_managed_host_snapshots,
-            )
-            .filter_map(|snapshot| snapshot.instance.as_ref())
-            .map(|instance| &instance.config.nvlink),
-        );
-
         let (completed_operations, check_ok) = match self
             .check_partitions_and_apply_nmx_c_operations(
                 nmxc_client.as_mut(),
@@ -2743,7 +2738,6 @@ impl NvlPartitionMonitor {
                     machine_nvlink_info: machine_nvlink_info_domain,
                     managed_host_snapshots: managed_host_snapshots_domain,
                     nvlink_info_db_updates,
-                    assigned_gpus,
                 },
             )
             .await
@@ -2989,7 +2983,6 @@ impl NvlPartitionMonitor {
             machine_nvlink_info,
             managed_host_snapshots,
             nvlink_info_db_updates,
-            assigned_gpus,
         } = input;
         let inventory_started = Instant::now();
         let partition_info_list = nmxc_client
@@ -3102,7 +3095,6 @@ impl NvlPartitionMonitor {
             db_nvl_partitions,
             machine_nvlink_info,
         );
-        partition_processing_context.assigned_gpus = assigned_gpus;
         // Rows missing from this pass's listing, with the NMX-C id each is
         // rechecked by against the listing taken after the operations, and
         // those of them due for removal after this miss.
@@ -3562,6 +3554,7 @@ impl NvlPartitionMonitor {
                         let mut gpu_ctx = GpuProcessingContext {
                             gpu_guid: nvlink_gpu.guid,
                             domain_uuid: info.domain_uuid,
+                            multicast_groups_limit_scope: host_multicast_groups_limit_scope(mh),
                             ..Default::default()
                         };
 
@@ -3967,6 +3960,7 @@ impl NvlPartitionMonitor {
                     let gpu_ctx = GpuProcessingContext {
                         gpu_guid: gpu.guid,
                         domain_uuid: nvlink_info.domain_uuid,
+                        multicast_groups_limit_scope: host_multicast_groups_limit_scope(mh),
                         partition_id: db_partition_id,
                         partition_name: db_partition_name,
                         logical_partition_id: db_logical_partition_id,
@@ -4176,17 +4170,9 @@ impl NvlPartitionMonitor {
                             name.truncate(240);
                             name
                         };
-                        // The assigned count can trail the GPUs actually being created
-                        // with, never the other way round, so the create is sized for
-                        // whichever is larger.
-                        let scaled_limit = operation.multicast_groups_limit.map(|limit| {
-                            limit.max(scaled_multicast_groups_limit(operation.gpu_uids.len()))
-                        });
-                        let requested_limit = if is_tray_partition {
-                            TRAY_PARTITION_MULTICAST_GROUPS_LIMIT
-                        } else {
-                            scaled_limit.unwrap_or(NMX_C_PARTITION_MULTICAST_GROUPS_LIMIT)
-                        };
+                        let admin_limit = operation.multicast_groups_limit;
+                        let requested_limit =
+                            requested_multicast_groups_limit(is_tray_partition, admin_limit);
                         let request = nmx_c_create_partition_request(
                             name.clone(),
                             &operation.gpu_uids,
@@ -4194,9 +4180,9 @@ impl NvlPartitionMonitor {
                         );
                         match nmxc_client.create_partition(request.clone()).await {
                             // Only the flat default falls back to no multicast groups. A
-                            // partition that scales its limit with GPU count fails the
-                            // create instead, and is retried on a later pass.
-                            Err(e) if e.is_nmx_resource_exhausted() && scaled_limit.is_none() => {
+                            // partition with an admin-set limit fails the create instead,
+                            // and is retried on a later pass.
+                            Err(e) if e.is_nmx_resource_exhausted() && admin_limit.is_none() => {
                                 tracing::info!(
                                     nvlink_logical_partition_id = %logical_partition_id,
                                     partition_name = %name,
@@ -4457,8 +4443,11 @@ impl NvlPartitionMonitor {
                         let _partition = db::nvl_partition::create(&new_partition, txn).await?;
                     }
                     NmxcPartitionOperationType::Remove(_) => {
-                        db::nvl_partition::final_delete(
-                            operation.db_partition_id.unwrap_or_default(),
+                        // An admin recreate (`RecreateNVLinkPartition`) can delete the
+                        // row during this pass. The partition is gone either way, so a
+                        // missing row must not roll back the group's other changes.
+                        db::nvl_partition::final_delete_many(
+                            &[operation.db_partition_id.unwrap_or_default()],
                             txn,
                         )
                         .await?;
@@ -5461,134 +5450,147 @@ mod partition_classification_tests {
 }
 
 #[cfg(test)]
-mod scaled_multicast_limit_tests {
+mod multicast_limit_tests {
     use carbide_test_support::{Check, check_values};
     use config_version::ConfigVersion;
-    use model::instance::config::nvlink::InstanceNvLinkGpuConfig;
     use model::nvl_logical_partition::LogicalPartitionState;
 
     use super::*;
 
     #[test]
-    fn scaled_limit_is_floor_of_3_55_per_gpu_times_4() {
+    fn requested_limit_is_the_admin_limit_or_the_default() {
         check_values(
             [
                 Check {
-                    scenario: "no GPUs",
-                    input: 0,
-                    expect: 0,
-                },
-                Check {
-                    scenario: "one GPU",
-                    input: 1,
-                    expect: 12,
-                },
-                Check {
-                    scenario: "one tray matches the flat default",
-                    input: 4,
+                    scenario: "tenant partition without an admin limit",
+                    input: (false, None),
                     expect: NMX_C_PARTITION_MULTICAST_GROUPS_LIMIT,
                 },
                 Check {
-                    scenario: "16 trays",
-                    input: 64,
-                    expect: 908,
-                },
-                Check {
-                    scenario: "a full 72-GPU domain stays within 1024",
-                    input: 72,
+                    scenario: "tenant partition with an admin limit",
+                    input: (false, Some(1020)),
                     expect: 1020,
                 },
+                Check {
+                    scenario: "an admin limit of 0 is honoured",
+                    input: (false, Some(0)),
+                    expect: 0,
+                },
+                Check {
+                    scenario: "tray default partition",
+                    input: (true, None),
+                    expect: TRAY_PARTITION_MULTICAST_GROUPS_LIMIT,
+                },
             ],
-            scaled_multicast_groups_limit,
+            |(is_tray_partition, admin_limit)| {
+                requested_multicast_groups_limit(is_tray_partition, admin_limit)
+            },
         );
     }
 
-    fn nvlink_config(
-        logical_partitions: &[Option<NvLinkLogicalPartitionId>],
-    ) -> InstanceNvLinkConfig {
-        InstanceNvLinkConfig {
-            gpu_configs: logical_partitions
-                .iter()
-                .enumerate()
-                .map(
-                    |(device_instance, logical_partition_id)| InstanceNvLinkGpuConfig {
-                        logical_partition_id: *logical_partition_id,
-                        device_instance: device_instance as u32,
-                    },
-                )
-                .collect(),
-        }
-    }
-
-    /// The count covers every instance, and only GPUs whose config names a logical partition.
+    /// A create carries its logical partition's limit for the scope (rack, or
+    /// chassis for rackless hosts) of its hosts, and none where no limit is set.
+    /// A create spanning racks uses the lowest of its scopes that has a limit,
+    /// whatever order its GPUs are scanned in.
     #[test]
-    fn assigned_gpus_are_counted_from_instance_configs() {
-        let a = NvLinkLogicalPartitionId::from(uuid::Uuid::from_u128(0xa));
-        let b = NvLinkLogicalPartitionId::from(uuid::Uuid::from_u128(0xb));
-        let configs = [
-            nvlink_config(&[Some(a), Some(a), Some(b), None]),
-            nvlink_config(&[Some(a), None]),
-            nvlink_config(&[]),
-        ];
-
-        let assigned = assigned_gpus_by_logical_partition(&configs);
-
-        assert_eq!(assigned, HashMap::from([(a, 3), (b, 1)]));
-    }
-
-    /// A create is sized for the GPUs assigned to the logical partition, which can be
-    /// more than the GPUs the create carries, and only when the logical partition opted in.
-    #[test]
-    fn create_for_a_scaled_logical_partition_is_sized_from_assigned_gpus() {
-        let scaled = NvLinkLogicalPartitionId::from(uuid::Uuid::from_u128(0xa));
-        let flat = NvLinkLogicalPartitionId::from(uuid::Uuid::from_u128(0xb));
-        let domain: NvLinkDomainId = "11111111-1111-1111-1111-111111111111".parse().unwrap();
+    fn create_carries_the_admin_limit_of_its_hosts_scope() {
+        let limited = NvLinkLogicalPartitionId::from(uuid::Uuid::from_u128(0xa));
+        let unlimited = NvLinkLogicalPartitionId::from(uuid::Uuid::from_u128(0xb));
+        let domain = |n: u128| NvLinkDomainId::from(uuid::Uuid::from_u128(n));
+        let rack = |name: &str| Some(MulticastGroupsLimitScope::Rack(RackId::new(name)));
+        let chassis =
+            |serial: &str| Some(MulticastGroupsLimitScope::ChassisSerial(serial.to_string()));
         let now = Utc::now();
-        let logical_partition = |id, scale_multicast_with_gpu_count| LogicalPartition {
-            id,
-            name: "lp".to_string(),
-            description: String::new(),
-            labels: Default::default(),
-            tenant_organization_id: "tenant-a".parse().unwrap(),
-            scale_multicast_with_gpu_count,
-            config_version: ConfigVersion::initial(),
-            partition_state: LogicalPartitionState::Ready,
-            created: now,
-            updated: now,
-            deleted: None,
-        };
+        let logical_partition =
+            |id, racks: &[(&str, u32)], chassis: &[(&str, u32)]| LogicalPartition {
+                id,
+                name: "lp".to_string(),
+                description: String::new(),
+                labels: Default::default(),
+                tenant_organization_id: "tenant-a".parse().unwrap(),
+                rack_multicast_groups_limits: racks
+                    .iter()
+                    .map(|(rack_id, limit)| (RackId::new(*rack_id), *limit))
+                    .collect(),
+                chassis_serial_multicast_groups_limits: chassis
+                    .iter()
+                    .map(|(serial, limit)| (serial.to_string(), *limit))
+                    .collect(),
+                config_version: ConfigVersion::initial(),
+                partition_state: LogicalPartitionState::Ready,
+                created: now,
+                updated: now,
+                deleted: None,
+            };
         let mut ctx = PartitionProcessingContext::new(
             Vec::new(),
             &[
-                logical_partition(scaled, true),
-                logical_partition(flat, false),
+                logical_partition(
+                    limited,
+                    &[("rack-b", 512), ("rack-c", 1020)],
+                    &[("chassis-1", 256)],
+                ),
+                logical_partition(unlimited, &[], &[]),
             ],
             Vec::new(),
             HashMap::new(),
         );
-        ctx.assigned_gpus = HashMap::from([(scaled, 8), (flat, 8)]);
 
-        // Two of the eight assigned GPUs can be created with this pass.
-        for (logical_partition_id, gpu_guid) in [(scaled, 1), (scaled, 2), (flat, 3)] {
+        // (logical partition, GPU, domain, host scope), in scan order.
+        for (logical_partition_id, gpu_guid, domain_n, scope) in [
+            (limited, 1, 1, rack("rack-a")),
+            (limited, 2, 2, rack("rack-b")),
+            (limited, 3, 3, rack("rack-c")),
+            (limited, 4, 3, rack("rack-b")),
+            (limited, 5, 4, chassis("chassis-1")),
+            (limited, 6, 5, None),
+            (limited, 8, 6, rack("rack-a")),
+            (limited, 9, 6, rack("rack-c")),
+            (unlimited, 7, 2, rack("rack-b")),
+        ] {
             ctx.handle_gpu_addition_new_partition(&GpuProcessingContext {
                 gpu_guid,
-                domain_uuid: domain,
+                domain_uuid: domain(domain_n),
+                multicast_groups_limit_scope: scope,
                 logical_partition_id: Some(logical_partition_id),
                 ..Default::default()
             })
             .unwrap();
         }
 
-        let create = |logical_partition_id| {
-            let operations = &ctx.nmx_c_operations[&logical_partition_id];
-            assert_eq!(operations.len(), 1);
-            (
-                operations[0].gpu_uids.clone(),
-                operations[0].multicast_groups_limit,
-            )
+        let creates = |logical_partition_id| {
+            ctx.nmx_c_operations[&logical_partition_id]
+                .iter()
+                .map(|op| {
+                    (
+                        op.domain_uuid.unwrap(),
+                        op.gpu_uids.clone(),
+                        op.multicast_groups_limit,
+                    )
+                })
+                .collect::<Vec<_>>()
         };
-        assert_eq!(create(scaled), (vec![1, 2], Some(112)));
-        assert_eq!(create(flat), (vec![3], None));
+        assert_eq!(
+            creates(limited),
+            vec![
+                (domain(1), vec![1], None),
+                (domain(2), vec![2], Some(512)),
+                (domain(3), vec![3, 4], Some(512)),
+                (domain(4), vec![5], Some(256)),
+                (domain(5), vec![6], None),
+                (domain(6), vec![8, 9], Some(1020)),
+            ],
+            "a rack without a limit gets the default; rack-b's limit applies on rack-b, \
+             including where rack-b is the lowest rack of a create first queued from \
+             rack-c; a rackless host gets its chassis's limit; a host with neither gets \
+             the default; a create spanning a rack without a limit and one with takes \
+             the latter's"
+        );
+        assert_eq!(
+            creates(unlimited),
+            vec![(domain(2), vec![7], None)],
+            "another logical partition's limits don't apply"
+        );
     }
 }
 
@@ -5905,9 +5907,8 @@ mod machine_group_tests {
         ChassisNmxCUnreachableReason, GroupResult, LoadSnapshotOptions, ManagedHostGroups,
         NVLINK_ISOLATION_REPORT_SOURCE, NVLINK_UNHEALTHY_OVERRIDE_SOURCE, NvLinkConfig,
         NvlPartitionMonitor, NvlPartitionMonitorMetrics, ProcessMachineGroupInput,
-        chain_by_endpoint, group_managed_hosts_by_group_type, hosts_in_nvlink_domain,
-        is_endpointless_domain_group, load_by_machine_ids, nmx_c_endpoint,
-        rack_outcomes_from_groups,
+        chain_by_endpoint, group_managed_hosts_by_group_type, is_endpointless_domain_group,
+        load_by_machine_ids, nmx_c_endpoint, rack_outcomes_from_groups,
     };
     use crate::group_state::group_fingerprint;
     use crate::nvlink::test_support::NmxcSimClient;
@@ -5950,54 +5951,6 @@ mod machine_group_tests {
                 gpus: vec![],
             });
         snapshot
-    }
-
-    /// The assigned-GPU count for a domain covers the group being reconciled and the
-    /// hosts of other groups whose stored NVLink info names the same domain, each once.
-    #[test]
-    fn domain_hosts_include_other_groups_in_the_same_domain() {
-        let domain: NvLinkDomainId = "11111111-1111-1111-1111-111111111111".parse().unwrap();
-        let other_domain: NvLinkDomainId = "22222222-2222-2222-2222-222222222222".parse().unwrap();
-        let host = |id_byte, stored_domain: Option<NvLinkDomainId>| {
-            let mut host = snapshot(&HostSpec {
-                id_byte,
-                chassis_serial: Some("chassis"),
-                rack_id: None,
-                domain: None,
-            });
-            host.host_snapshot.status.nvlink_info =
-                stored_domain.map(|domain_uuid| MachineNvLinkInfo {
-                    domain_uuid,
-                    chassis_serial: "chassis".to_string(),
-                    gpus: vec![],
-                });
-            (host.host_snapshot.id, host)
-        };
-        // Host 1 is in the group and has no stored domain yet; host 2 is in the group.
-        let hosts = |specs: &[(u8, Option<NvLinkDomainId>)]| -> HashMap<_, _> {
-            specs
-                .iter()
-                .map(|(id_byte, stored_domain)| host(*id_byte, *stored_domain))
-                .collect()
-        };
-        let group = hosts(&[(1, None), (2, Some(domain))]);
-        let all = hosts(&[
-            (1, None),
-            (2, Some(domain)),
-            (3, Some(domain)),
-            (4, Some(other_domain)),
-            (5, None),
-        ]);
-
-        let selected: BTreeSet<HostMachineId> = hosts_in_nvlink_domain(domain, &group, &all)
-            .map(|snapshot| snapshot.host_snapshot.id)
-            .collect();
-
-        assert_eq!(
-            selected,
-            BTreeSet::from([machine_id(1), machine_id(2), machine_id(3)])
-        );
-        assert_eq!(hosts_in_nvlink_domain(domain, &group, &all).count(), 3);
     }
 
     fn summarize(hosts: &[HostSpec]) -> GroupingSummary {
@@ -7345,7 +7298,8 @@ mod machine_group_tests {
                 description: String::new(),
                 labels: Default::default(),
                 tenant_organization_id: "tenant-a".parse().unwrap(),
-                scale_multicast_with_gpu_count: false,
+                rack_multicast_groups_limits: Default::default(),
+                chassis_serial_multicast_groups_limits: Default::default(),
                 config_version: ConfigVersion::initial(),
                 partition_state: LogicalPartitionState::Ready,
                 created: now,

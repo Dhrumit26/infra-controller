@@ -15,6 +15,7 @@
  * limitations under the License.
  */
 
+mod recreate;
 mod show;
 
 use clap::Parser;
@@ -25,4 +26,15 @@ use crate::cfg::dispatch::Dispatch;
 pub(crate) enum Cmd {
     #[clap(about = "Display NvLink partition information")]
     Show(show::Args),
+    #[clap(
+        about = "Recreate a partition so it gets its logical partition's current multicast groups limit (disruptive)",
+        long_about = "Recreate a partition so it gets its logical partition's current multicast \
+groups limit (disruptive). The partition monitor removes the partition's GPUs from it and \
+creates a new partition at the limit for its hosts' rack, or GPU chassis for hosts without a \
+rack ID (see `logical-partition set-multicast-limit`). A partition spanning several racks gets \
+the limit of the lowest rack ID that has one, so changing another of its racks' limits and \
+recreating it keeps the same limit, while its GPUs still lose NVLink connectivity until the \
+new partition is created."
+    )]
+    Recreate(recreate::Args),
 }
