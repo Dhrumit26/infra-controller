@@ -1194,6 +1194,9 @@ struct MachineIbStatusEvaluation {
     unexpected_guid_pkeys: Vec<(String, String, PartitionKey)>,
     unknown_guid_pkeys: Vec<(String, String, PartitionKey)>,
     down_port_guids: Vec<String>,
+    /// Monitored GUIDs that no fabric reported while another fabric's port
+    /// data was unavailable. Their state is unknown, not Down.
+    unobserved_port_guids: Vec<String>,
     needed_memberships: Vec<IbMembership>,
 }
 
@@ -1316,6 +1319,11 @@ async fn record_machine_infiniband_status_observation(
 
     let mut active_ports = 0;
     let mut ports_with_partitions = 0;
+
+    // A fabric whose port query failed cannot confirm or deny any GUID.
+    let any_fabric_ports_unavailable = data_by_fabric
+        .values()
+        .any(|fabric_data| fabric_data.ports_by_guid.is_none());
 
     for guid in guids.iter() {
         // Search for the GUID in all fabrics. Record the fabric where we found it, plus the actual data
@@ -1458,7 +1466,6 @@ async fn record_machine_infiniband_status_observation(
             None => {
                 // The port was not found on UFM. In this case we don't even try
                 // to look up associated pkeys
-                // Check if we should track it as down
                 let should_track = should_track_port_as_down(
                     guid,
                     &guid_to_index,
@@ -1466,11 +1473,15 @@ async fn record_machine_infiniband_status_observation(
                     instance_guids.as_ref(),
                 );
                 if should_track {
-                    result.down_port_guids.push(guid.clone());
+                    if any_fabric_ports_unavailable {
+                        // The GUID may live on the fabric we could not query,
+                        // so its state is unknown rather than Down.
+                        result.unobserved_port_guids.push(guid.clone());
+                    } else {
+                        result.down_port_guids.push(guid.clone());
+                    }
                 }
 
-                // TODO: We should differentiate between "Can not communicate with fabric"
-                // and "UFM definitely did not know about this GUID".
                 (&String::new(), 0xffff_u16, None, None)
             }
         };
@@ -1482,6 +1493,16 @@ async fn record_machine_infiniband_status_observation(
             associated_pkeys,
             associated_partition_ids,
         });
+    }
+
+    // Keep the last observation for ports we could not observe this pass, so
+    // an unavailable fabric is not published as a freshly seen Down port.
+    for interface in ib_interfaces_status.iter_mut() {
+        if result.unobserved_port_guids.contains(&interface.guid)
+            && let Some(previous) = prev.ib_interfaces.iter().find(|p| p.guid == interface.guid)
+        {
+            *interface = previous.clone();
+        }
     }
 
     *metrics
@@ -1532,7 +1553,7 @@ async fn record_machine_infiniband_status_observation(
             "IB port(s) detected as down - setting PreventAllocations alert"
         );
         set_ib_port_down_alert(db_pool, machine_id, &result.down_port_guids, guids.len()).await?;
-    } else if has_existing_ib_port_down_alert {
+    } else if has_existing_ib_port_down_alert && result.unobserved_port_guids.is_empty() {
         tracing::info!(
             machine_id = %machine_id,
             "All IB ports are now active - clearing IbPortDown alert"
@@ -2642,6 +2663,7 @@ mod tests {
                 ],
                 unknown_guid_pkeys: vec![],
                 down_port_guids: vec![],
+                unobserved_port_guids: vec![],
                 needed_memberships: vec![],
             }]
         }
