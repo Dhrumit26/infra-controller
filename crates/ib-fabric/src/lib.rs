@@ -1200,6 +1200,28 @@ struct MachineIbStatusEvaluation {
     needed_memberships: Vec<IbMembership>,
 }
 
+/// Replaces each unobserved port's entry with its previous observation, so an
+/// unavailable fabric is not published as a freshly seen Down port. Returns
+/// `false` when an unobserved port has no previous observation: the caller must
+/// not publish the placeholder entry as a new observation.
+fn carry_forward_unobserved_ports(
+    current: &mut [MachineIbInterfaceStatusObservation],
+    previous: &[MachineIbInterfaceStatusObservation],
+    unobserved_guids: &[String],
+) -> bool {
+    let mut complete = true;
+    for interface in current.iter_mut() {
+        if !unobserved_guids.contains(&interface.guid) {
+            continue;
+        }
+        match previous.iter().find(|p| p.guid == interface.guid) {
+            Some(previous) => *interface = previous.clone(),
+            None => complete = false,
+        }
+    }
+    complete
+}
+
 async fn record_machine_infiniband_status_observation(
     db_pool: &PgPool,
     mh_snapshot: &mut ManagedHostStateSnapshot,
@@ -1495,15 +1517,13 @@ async fn record_machine_infiniband_status_observation(
         });
     }
 
-    // Keep the last observation for ports we could not observe this pass, so
-    // an unavailable fabric is not published as a freshly seen Down port.
-    for interface in ib_interfaces_status.iter_mut() {
-        if result.unobserved_port_guids.contains(&interface.guid)
-            && let Some(previous) = prev.ib_interfaces.iter().find(|p| p.guid == interface.guid)
-        {
-            *interface = previous.clone();
-        }
-    }
+    // Ports we could not observe this pass keep their last observation. If one
+    // has none, there is nothing truthful to publish for it, so skip the update.
+    let can_publish_observation = carry_forward_unobserved_ports(
+        &mut ib_interfaces_status,
+        &prev.ib_interfaces,
+        &result.unobserved_port_guids,
+    );
 
     *metrics
         .num_machines_by_port_states
@@ -1612,7 +1632,7 @@ async fn record_machine_infiniband_status_observation(
     // Vector of statuses is based on guids vector that is formed
     // from hardware_info.infiniband_interfaces[]
     // So it guarantees stable order between function calls
-    if prev != cur {
+    if can_publish_observation && prev != cur {
         let mut conn = db_pool
             .acquire()
             .await
@@ -1910,6 +1930,42 @@ mod tests {
                         ..Default::default()
                     },
                 )]) => None,
+            }
+        );
+    }
+
+    /// `carry_forward_unobserved_ports` covers the boundary where an
+    /// unobserved port keeps its last observation, and where it has none so
+    /// the placeholder must not be published.
+    #[test]
+    fn unobserved_ports_keep_previous_observation_or_block_publication() {
+        fn obs(guid: &str, lid: u16, fabric: &str) -> MachineIbInterfaceStatusObservation {
+            MachineIbInterfaceStatusObservation {
+                guid: guid.to_string(),
+                lid,
+                fabric_id: fabric.to_string(),
+                associated_pkeys: None,
+                associated_partition_ids: None,
+            }
+        }
+        value_scenarios!(
+            run = |previous: Vec<MachineIbInterfaceStatusObservation>| {
+                let mut current = vec![obs("a", 0xffff, ""), obs("b", 7, "fabric")];
+                let complete = carry_forward_unobserved_ports(
+                    &mut current,
+                    &previous,
+                    &["a".to_string()],
+                );
+                (complete, current)
+            };
+            "previous observation is kept" {
+                vec![obs("a", 3, "fabric")]
+                    => (true, vec![obs("a", 3, "fabric"), obs("b", 7, "fabric")]),
+            }
+
+            "no previous observation blocks publication" {
+                Vec::new()
+                    => (false, vec![obs("a", 0xffff, ""), obs("b", 7, "fabric")]),
             }
         );
     }
