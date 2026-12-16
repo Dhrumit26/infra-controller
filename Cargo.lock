@@ -1591,6 +1591,7 @@ dependencies = [
  "tokio-util",
  "toml 1.1.2+spec-1.1.0",
  "tonic",
+ "tpm-mock",
  "tracing",
 ]
 
@@ -2830,6 +2831,7 @@ dependencies = [
  "eyre",
  "figment",
  "futures",
+ "hex",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -2853,9 +2855,11 @@ dependencies = [
  "tonic",
  "tonic-client-wrapper 0.1.0",
  "tower",
+ "tpm-mock",
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -12793,6 +12797,23 @@ dependencies = [
  "tokio-test",
  "tower-layer",
  "tower-service",
+]
+
+[[package]]
+name = "tpm-mock"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64",
+ "hex",
+ "rcgen",
+ "rustls-pki-types",
+ "sha2 0.11.0",
+ "tempfile",
+ "thiserror 2.0.18",
+ "time",
+ "x509-parser",
+ "zeroize",
 ]
 
 [[package]]

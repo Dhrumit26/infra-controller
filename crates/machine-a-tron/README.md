@@ -7,6 +7,45 @@ environment. I will generate machine information from the files in the template 
 as needed (product serial, mac address, etc). this allows it to create multiple managed hosts. I will stay running and
 periodically report health network observations.
 
+## Measured boot
+
+To simulate a host TPM, enable `[tpm]` before enrolling the hosts. Set
+`persist_dir` at the top level to keep the same machines across MAT restarts.
+
+```toml
+persist_dir = "./mat-state"
+
+[tpm]
+measurement = "firmware1"
+# To share an issuer, mount the same test signing key in each MAT instance.
+# ca_key_path = "./lab/ca-key.der"
+```
+
+MAT keeps the endorsement key (EK) and certificate in each machine snapshot.
+It generates a new attestation key for each discovery attempt. Changing
+`measurement` changes PCR0 while preserving the host's EK. A host previously
+enrolled with a certificate alone needs fresh enrollment when enabling TPM
+simulation because the new EK certificate changes its Carbide machine ID.
+
+Fetch the public lab CA certificate with `GET /tpm/ca` on MAT's HTTPS
+control listener. The `bmc_mock_port` defaults to 2000.
+The response is a DER certificate
+(`application/pkix-cert`). Pass the response body to Carbide's
+`TpmAddCaCert` RPC once per distinct issuer. The endpoint returns 404 when
+`[tpm]` is absent.
+
+By default each MAT instance generates its own CA. With `persist_dir` MAT
+restores it from the private `tpm-ca.json` snapshot. Without persistence
+MAT generates new host keys and a new local CA on each startup.
+
+For a shared CA, set `ca_key_path` to a read-only, unencrypted RSA private
+key in PKCS#8 DER format dedicated to this test lab. Instances configured
+with the same key serve the same certificate, so fetch it from any one of
+them. MAT reads the key at startup and keeps it out of its snapshots.
+An unreadable or invalid key, or a key that cannot verify the saved host
+certificates, fails startup. Each instance still needs its own
+`persist_dir` to retain its hosts' EKs across restarts.
+
 ## Dual-stack packet testing
 
 The optional [dual-stack packet test](../../dev/machine-a-tron/network/README.md) uses active

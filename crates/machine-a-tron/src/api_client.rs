@@ -16,6 +16,7 @@
  */
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use base64::prelude::*;
 use bmc_mock::{DUMMY_FACTORY_PASSWORD, DUMMY_FACTORY_USERNAME, DUMMY_NVOS_USERNAME, MachineInfo};
@@ -35,8 +36,11 @@ use rpc::forge::{
 };
 use rpc::protos::carbide_api_client::CarbideApiClient;
 
-use crate::MachineConfig;
 use crate::status::DeviceKind;
+use crate::{BootTpm, EkCertificate, MachineConfig};
+
+// Per RPC in the simulated TPM exchange, including connection setup.
+const TPM_ENROLLMENT_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(thiserror::Error, Debug)]
 pub enum ClientApiError {
@@ -48,6 +52,14 @@ pub enum ClientApiError {
 
     #[error("the API call to the forge API server returned {0}")]
     InvocationError(#[from] tonic::Status),
+
+    /// The simulated TPM or the measured-boot exchange failed.
+    #[error("simulated TPM enrollment failed: {0:#}")]
+    Tpm(#[source] eyre::Report),
+
+    /// Carbide evaluated the quote and declined to issue a machine certificate.
+    #[error("measured boot was denied for {0}")]
+    AttestationDenied(MachineId),
 }
 
 type ClientApiResult<T> = Result<T, ClientApiError>;
@@ -55,7 +67,10 @@ type ClientApiResult<T> = Result<T, ClientApiError>;
 // Simple wrapper around the inputs to discover_machine so that callers can see the field names
 pub struct MockDiscoveryData {
     pub machine_interface_id: MachineInterfaceId,
-    pub tpm_ek_certificate: Option<Vec<u8>>,
+    /// Legacy certificate used by hosts when TPM simulation is disabled.
+    pub tpm_ek_certificate: Option<EkCertificate>,
+    /// Host-only simulated TPM. DPUs ignore this option.
+    pub tpm: Option<BootTpm>,
 }
 
 #[derive(Debug, Clone)]
@@ -290,6 +305,7 @@ impl ApiClient {
         Ok(out)
     }
 
+    /// Register a simulated machine. For simulated TPMs, finish enrollment before returning.
     pub async fn discover_machine(
         &self,
         machine_info: &MachineInfo,
@@ -298,14 +314,26 @@ impl ApiClient {
         let MockDiscoveryData {
             machine_interface_id,
             tpm_ek_certificate,
+            tpm,
         } = discovery_data;
         let mut machine_discovery_info = crate::discovery_info::for_machine(machine_info);
-        if matches!(machine_info, MachineInfo::Host(_)) {
-            machine_discovery_info.tpm_ek_certificate =
-                Some(BASE64_STANDARD.encode(tpm_ek_certificate.ok_or_else(|| {
-                    ClientApiError::ConfigError("No TPM EK certificate waa supplied".to_string())
-                })?))
-        }
+        let boot = match (machine_info, tpm) {
+            (MachineInfo::Host(_), Some(boot)) => {
+                machine_discovery_info.tpm_ek_certificate =
+                    Some(BASE64_STANDARD.encode(boot.ek_certificate_der()));
+                machine_discovery_info.attest_key_info = Some(boot.attest_key_info());
+                machine_discovery_info.tpm_description = Some(boot.description());
+                Some(boot)
+            }
+            (MachineInfo::Host(_), None) => {
+                machine_discovery_info.tpm_ek_certificate =
+                    Some(BASE64_STANDARD.encode(tpm_ek_certificate.ok_or_else(|| {
+                        ClientApiError::ConfigError("no TPM EK certificate was supplied".into())
+                    })?));
+                None
+            }
+            (MachineInfo::Dpu(_), _) => None,
+        };
         let discovery_reporter = match machine_info {
             MachineInfo::Host(_) => rpc::MachineDiscoveryReporter::Scout,
             MachineInfo::Dpu(_) => rpc::MachineDiscoveryReporter::DpuAgent,
@@ -318,12 +346,41 @@ impl ApiClient {
             ..Default::default()
         };
 
-        let out = self
-            .0
-            .discover_machine(mdi)
-            .await
-            .map_err(ClientApiError::InvocationError)?;
+        let discover = self.0.discover_machine(mdi);
+        let Some(boot) = boot else {
+            return Ok(discover.await?);
+        };
 
+        let mut out = tokio::time::timeout(TPM_ENROLLMENT_RPC_TIMEOUT, discover)
+            .await
+            .map_err(|_| ClientApiError::Tpm(eyre::eyre!("DiscoverMachine timed out")))??;
+        let machine_id = out.machine_id.ok_or_else(|| {
+            ClientApiError::Tpm(eyre::eyre!("DiscoverMachine omitted the machine ID"))
+        })?;
+        if let Some(challenge) = out.attest_key_challenge.take() {
+            let request = boot
+                .into_request(machine_id, &challenge)
+                .map_err(ClientApiError::Tpm)?;
+            // A retry must begin a new discovery. Never resend an activated credential.
+            let response =
+                tokio::time::timeout(TPM_ENROLLMENT_RPC_TIMEOUT, self.0.attest_quote(request))
+                    .await
+                    .map_err(|_| ClientApiError::Tpm(eyre::eyre!("AttestQuote timed out")))?
+                    .map_err(|err| {
+                        ClientApiError::Tpm(
+                            eyre::Report::new(err).wrap_err("AttestQuote RPC failed"),
+                        )
+                    })?;
+            if !response.success {
+                return Err(ClientApiError::AttestationDenied(machine_id));
+            }
+            out.machine_certificate = response.machine_certificate;
+        }
+        if out.machine_certificate.is_none() {
+            return Err(ClientApiError::Tpm(eyre::eyre!(
+                "no machine certificate issued for {machine_id}"
+            )));
+        }
         Ok(out)
     }
 
