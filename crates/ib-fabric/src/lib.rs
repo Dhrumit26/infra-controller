@@ -1200,26 +1200,27 @@ struct MachineIbStatusEvaluation {
     needed_memberships: Vec<IbMembership>,
 }
 
-/// Replaces each unobserved port's entry with its previous observation, so an
-/// unavailable fabric is not published as a freshly seen Down port. Returns
-/// `false` when an unobserved port has no previous observation: the caller must
-/// not publish the placeholder entry as a new observation.
+/// Keeps unavailable fabric data from being published as a freshly seen Down
+/// port. An unobserved port keeps its previous observation; with none, its
+/// entry is omitted rather than persisted as a Down placeholder. Observed
+/// ports are left untouched.
 fn carry_forward_unobserved_ports(
-    current: &mut [MachineIbInterfaceStatusObservation],
+    current: &mut Vec<MachineIbInterfaceStatusObservation>,
     previous: &[MachineIbInterfaceStatusObservation],
     unobserved_guids: &[String],
-) -> bool {
-    let mut complete = true;
-    for interface in current.iter_mut() {
+) {
+    current.retain_mut(|interface| {
         if !unobserved_guids.contains(&interface.guid) {
-            continue;
+            return true;
         }
         match previous.iter().find(|p| p.guid == interface.guid) {
-            Some(previous) => *interface = previous.clone(),
-            None => complete = false,
+            Some(previous) => {
+                *interface = previous.clone();
+                true
+            }
+            None => false,
         }
-    }
-    complete
+    });
 }
 
 async fn record_machine_infiniband_status_observation(
@@ -1517,9 +1518,7 @@ async fn record_machine_infiniband_status_observation(
         });
     }
 
-    // Ports we could not observe this pass keep their last observation. If one
-    // has none, there is nothing truthful to publish for it, so skip the update.
-    let can_publish_observation = carry_forward_unobserved_ports(
+    carry_forward_unobserved_ports(
         &mut ib_interfaces_status,
         &prev.ib_interfaces,
         &result.unobserved_port_guids,
@@ -1632,7 +1631,7 @@ async fn record_machine_infiniband_status_observation(
     // Vector of statuses is based on guids vector that is formed
     // from hardware_info.infiniband_interfaces[]
     // So it guarantees stable order between function calls
-    if can_publish_observation && prev != cur {
+    if prev != cur {
         let mut conn = db_pool
             .acquire()
             .await
@@ -1935,10 +1934,10 @@ mod tests {
     }
 
     /// `carry_forward_unobserved_ports` covers the boundary where an
-    /// unobserved port keeps its last observation, and where it has none so
-    /// the placeholder must not be published.
+    /// unobserved port keeps its last observation, or is omitted when it has
+    /// none, while a healthy port's fresh observation is always kept.
     #[test]
-    fn unobserved_ports_keep_previous_observation_or_block_publication() {
+    fn unobserved_ports_keep_previous_observation_or_are_omitted() {
         fn obs(guid: &str, lid: u16, fabric: &str) -> MachineIbInterfaceStatusObservation {
             MachineIbInterfaceStatusObservation {
                 guid: guid.to_string(),
@@ -1951,21 +1950,16 @@ mod tests {
         value_scenarios!(
             run = |previous: Vec<MachineIbInterfaceStatusObservation>| {
                 let mut current = vec![obs("a", 0xffff, ""), obs("b", 7, "fabric")];
-                let complete = carry_forward_unobserved_ports(
-                    &mut current,
-                    &previous,
-                    &["a".to_string()],
-                );
-                (complete, current)
+                carry_forward_unobserved_ports(&mut current, &previous, &["a".to_string()]);
+                current
             };
             "previous observation is kept" {
                 vec![obs("a", 3, "fabric")]
-                    => (true, vec![obs("a", 3, "fabric"), obs("b", 7, "fabric")]),
+                    => vec![obs("a", 3, "fabric"), obs("b", 7, "fabric")],
             }
 
-            "no previous observation blocks publication" {
-                Vec::new()
-                    => (false, vec![obs("a", 0xffff, ""), obs("b", 7, "fabric")]),
+            "no previous observation omits only the unobserved port" {
+                Vec::new() => vec![obs("b", 7, "fabric")],
             }
         );
     }
