@@ -243,7 +243,7 @@ Provider Admins can submit a switch reset through
 [POST /tray/{id}/factory-reset](api:POST/v2/org/:org/nico/tray/:id/factory-reset)
 or reset an NVLink Domain's switches through
 [POST /domain/nvlink/{id}/factory-reset](api:POST/v2/org/:org/nico/domain/nvlink/:id/factory-reset).
-For a Domain reset, use the Domain UUID that the Core `nvlink-domain` CLI or the
+For a Domain reset, use the Domain ID that the Core `nvlink-domain` CLI or the
 [REST Domain inventory](api:GET/v2/org/:org/nico/domain/nvlink) returns. Set
 `includeComponents=true` to verify the switch membership.
 

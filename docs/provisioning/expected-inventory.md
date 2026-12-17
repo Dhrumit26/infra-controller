@@ -73,9 +73,11 @@ a hardware serial number; use the identifier required by each endpoint.
 
 Core NVLink Domain declarations claim tray positions within a RackGroup. They
 are managed through the [NVLink Domain CLI](https://github.com/dsx-ai-factory/infra-controller/blob/main/docs/manuals/nico-admin-cli/commands/nvlink-domain/nvlink-domain.md),
-separately from expected inventory. The CLI returns the Domain UUID, which is
+separately from expected inventory. The CLI returns the Domain ID, which is
 also the `id` in the [REST Domain inventory](api:GET/v2/org/:org/nico/domain/nvlink)
-and identifies the Domain in REST Domain operations.
+and identifies the Domain in REST Domain operations. A Domain declared through
+the CLI gets a generated UUID as its ID. A default Domain that Core manages for
+a rack group uses the rack group ID. Domain IDs are case-sensitive.
 
 A declaration requires an existing group and at least one distinct
 `rack_index:slot_index:component_type` position. Use a zero-based rack index and
