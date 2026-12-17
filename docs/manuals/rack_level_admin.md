@@ -107,8 +107,8 @@ After NICo imports the expected inventory, it goes through the following workflo
 1. NICo discovers compute, switch, and powershelf trays via DHCP requests.
 2. NICo explores these trays and ingest them for management.
 3. The site administrator tells NICo to start the rack bringup.
-4. NICo starts rack ingestion when the discovered and ready switch counts meet the rack profile minimum. Missing compute or powershelf trays remain visible in rack health without blocking ingestion. NICo then updates firmware and performs the configured bringup operations. See the [rack state machine](../architecture/state_machines/rackstatemachine.md#discovering-r_discovering) for the transition contract.
-5. After maintenance and rack validation complete, the rack is considered *ready*. Missing trays continue to raise rack health alerts.
+4. The rack becomes *ready* when its discovered and ready switch counts meet the rack profile minimum. Missing compute or powershelf trays remain visible in rack health without blocking this. See the [rack state machine](../architecture/state_machines/rackstatemachine.md#discovering-r_discovering) for the transition contract.
+5. The rack's NVLink Domain starts ingestion when every declared Domain tray is discovered and every declared switch is ready. It then updates firmware and performs the configured bringup operations, and becomes *ready*. See the [NVLink Domain state machine](../architecture/state_machines/nvlink_domain.md#discovering). Missing trays continue to raise rack health alerts.
 
 </Step>
 
@@ -205,7 +205,7 @@ To operate on every rack in a Site, list every intended rack name.
 
 For task status, interruption, and retry guidance, see
 [task completion and recovery](../operations/flow/overview.md#task-completion-and-recovery).
-Core rack maintenance has a separate [persisted compute reboot barrier](../architecture/state_machines/rackstatemachine.md#maintenance-r_maintenance);
+Core rack maintenance has a separate [persisted compute reboot barrier](../architecture/state_machines/nvlink_domain.md#powersequence);
 an on-demand Core NVOS activity alone does not select that barrier.
 
 ### Tray (Rack Component) Endpoints
