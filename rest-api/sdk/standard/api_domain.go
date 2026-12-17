@@ -53,7 +53,7 @@ Deletion is asynchronous. Until it completes, the Domain is still returned with 
 
 	@param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
 	@param org Name of the Org
-	@param id NICo Core NVLink Domain UUID
+	@param id NICo Core NVLink Domain ID. A Core-managed Domain uses its rack group ID.
 	@return ApiDeleteNvlinkDomainRequest
 */
 func (a *DomainAPIService) DeleteNvlinkDomain(ctx context.Context, org string, id string) ApiDeleteNvlinkDomainRequest {
@@ -241,7 +241,7 @@ Failed or uncertain reset submissions are not retried automatically. After a tim
 
 	@param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
 	@param org Name of the organization whose provider owns the Site.
-	@param id NICo Core NVLink Domain UUID, as returned by GET /domain/nvlink.
+	@param id NICo Core NVLink Domain ID, as returned by GET /domain/nvlink.
 	@return ApiFactoryResetNvlinkDomainRequest
 */
 func (a *DomainAPIService) FactoryResetNvlinkDomain(ctx context.Context, org string, id string) ApiFactoryResetNvlinkDomainRequest {
@@ -1069,7 +1069,7 @@ Retrieve an NVLink Domain for a Flow-enabled Site. Requires an Infrastructure Pr
 
 	@param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
 	@param org Name of the Org
-	@param id NICo Core NVLink Domain UUID
+	@param id NICo Core NVLink Domain ID. A Core-managed Domain uses its rack group ID.
 	@return ApiGetNvlinkDomainRequest
 */
 func (a *DomainAPIService) GetNvlinkDomain(ctx context.Context, org string, id string) ApiGetNvlinkDomainRequest {

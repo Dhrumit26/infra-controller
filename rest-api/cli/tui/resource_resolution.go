@@ -192,7 +192,7 @@ func (s *Session) ResolveGeneratedResource(
 }
 
 // matchingGeneratedResourceItems matches value against item IDs, then names.
-// Configured routing profile names are case-sensitive;
+// NVLink domain IDs and configured routing profile names are case-sensitive;
 // other resources match case-insensitively.
 func matchingGeneratedResourceItems(
 	descriptor GeneratedResourceDescriptor,
@@ -200,7 +200,7 @@ func matchingGeneratedResourceItems(
 	value string,
 ) []NamedItem {
 	equal := strings.EqualFold
-	if descriptor.ResourceType == "site-routing-profile-definition" {
+	if descriptor.ResourceType == "domain" || descriptor.ResourceType == "site-routing-profile-definition" {
 		equal = func(a, b string) bool { return a == b }
 	}
 	var idMatches []NamedItem

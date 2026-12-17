@@ -15302,7 +15302,7 @@ paths:
       - name: id
         in: path
         required: true
-        description: NICo Core NVLink Domain UUID
+        description: NICo Core NVLink Domain ID. A Core-managed Domain uses its rack group ID.
         schema:
           type: string
           minLength: 1
@@ -15410,8 +15410,8 @@ paths:
                 value:
                   siteId: 550e8400-e29b-41d4-a716-446655440000
                   domainIds:
-                    - 650e8400-e29b-41d4-a716-446655440001
-                    - 750e8400-e29b-41d4-a716-446655440002
+                    - group-01
+                    - group-02
                   state: 'Off'
       responses:
         '200':
@@ -15532,7 +15532,7 @@ paths:
                           nvSwitch: {ready: 0, inUse: 0, initializing: 0, error: 0, deleting: 0, unknown: 0}
                           powerShelf: {ready: 0, inUse: 0, initializing: 0, error: 0, deleting: 0, unknown: 0}
                       nvLinkDomainIds:
-                        - 59202b81-65fb-45ec-b3b8-91ab0ad3f34a
+                        - group-01
                       taskStats:
                         pendingTaskCount: 0
                         activeTaskCount: 0
@@ -15633,7 +15633,7 @@ paths:
                         nvSwitch: {ready: 0, inUse: 0, initializing: 0, error: 0, deleting: 0, unknown: 0}
                         powerShelf: {ready: 0, inUse: 0, initializing: 0, error: 0, deleting: 0, unknown: 0}
                     nvLinkDomainIds:
-                      - 59202b81-65fb-45ec-b3b8-91ab0ad3f34a
+                      - group-01
                     taskStats:
                       pendingTaskCount: 0
                       activeTaskCount: 0
@@ -16634,7 +16634,7 @@ paths:
                         trayIdx: 0
                         hostId: 1
                       rackId: rack-01
-                      nvLinkDomainId: 59202b81-65fb-45ec-b3b8-91ab0ad3f34a
+                      nvLinkDomainId: group-01
                       nvosPorts: null
                       taskStats:
                         pendingTaskCount: 0
@@ -16679,7 +16679,7 @@ paths:
                               address: 198.51.100.21
                           isPrimary: false
                       rackId: rack-01
-                      nvLinkDomainId: 59202b81-65fb-45ec-b3b8-91ab0ad3f34a
+                      nvLinkDomainId: group-01
                       taskStats:
                         pendingTaskCount: 0
                         activeTaskCount: 0
@@ -18173,8 +18173,8 @@ paths:
                 value:
                   siteId: 550e8400-e29b-41d4-a716-446655440000
                   domainIds:
-                    - 650e8400-e29b-41d4-a716-446655440001
-                    - 750e8400-e29b-41d4-a716-446655440002
+                    - group-01
+                    - group-02
                   version: '24.11.0'
       responses:
         '200':
@@ -18316,7 +18316,7 @@ paths:
                       trayIdx: 0
                       hostId: 1
                     rackId: rack-01
-                    nvLinkDomainId: 59202b81-65fb-45ec-b3b8-91ab0ad3f34a
+                    nvLinkDomainId: group-01
                     nvosPorts: null
                     taskStats:
                       pendingTaskCount: 0
@@ -18362,7 +18362,7 @@ paths:
                             address: 198.51.100.21
                         isPrimary: false
                     rackId: rack-01
-                    nvLinkDomainId: 59202b81-65fb-45ec-b3b8-91ab0ad3f34a
+                    nvLinkDomainId: group-01
                     taskStats:
                       pendingTaskCount: 0
                       activeTaskCount: 0
@@ -21831,7 +21831,7 @@ paths:
         - name: id
           in: path
           required: true
-          description: NICo Core NVLink Domain UUID, as returned by GET /domain/nvlink.
+          description: NICo Core NVLink Domain ID, as returned by GET /domain/nvlink.
           schema: {type: string}
       requestBody:
         required: true
@@ -31145,7 +31145,7 @@ components:
               nvSwitch: {ready: 0, inUse: 0, initializing: 0, error: 0, deleting: 0, unknown: 0}
               powerShelf: {ready: 0, inUse: 0, initializing: 0, error: 0, deleting: 0, unknown: 0}
           nvLinkDomainIds:
-            - 59202b81-65fb-45ec-b3b8-91ab0ad3f34a
+            - group-01
           taskStats:
             pendingTaskCount: 0
             activeTaskCount: 0
@@ -31589,7 +31589,7 @@ components:
               macAddress: '00:11:22:33:44:55'
               ipAddress: 192.168.1.100
           rackId: rack-01
-          nvLinkDomainId: 59202b81-65fb-45ec-b3b8-91ab0ad3f34a
+          nvLinkDomainId: group-01
           nvosPorts: null
           taskStats:
             pendingTaskCount: 3
@@ -31635,7 +31635,7 @@ components:
                   address: 198.51.100.21
               isPrimary: false
           rackId: rack-01
-          nvLinkDomainId: 59202b81-65fb-45ec-b3b8-91ab0ad3f34a
+          nvLinkDomainId: group-01
           taskStats:
             pendingTaskCount: 0
             activeTaskCount: 0
@@ -31865,8 +31865,7 @@ components:
       properties:
         id:
           type: string
-          format: uuid
-          description: NICo Core NVLink Domain UUID.
+          description: NICo Core NVLink Domain ID. A Core-managed Domain uses its rack group ID.
         rackGroupId:
           type: string
           description: ID of the Expected Rack Group the Domain's members are declared in. Several Domains can share a rack group.
@@ -32001,8 +32000,8 @@ components:
       examples:
         - siteId: 550e8400-e29b-41d4-a716-446655440000
           domainIds:
-            - 650e8400-e29b-41d4-a716-446655440001
-            - 750e8400-e29b-41d4-a716-446655440002
+            - group-01
+            - group-02
           state: Cycle
     NVLinkDomainFirmwareUpdateRequest:
       title: NVLinkDomainFirmwareUpdateRequest
@@ -32115,8 +32114,8 @@ components:
       examples:
         - siteId: 550e8400-e29b-41d4-a716-446655440000
           domainIds:
-            - 650e8400-e29b-41d4-a716-446655440001
-            - 750e8400-e29b-41d4-a716-446655440002
+            - group-01
+            - group-02
           version: '24.11.0'
     BatchUpdateRackPowerStateRequest:
       title: BatchUpdateRackPowerStateRequest

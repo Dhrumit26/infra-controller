@@ -339,26 +339,26 @@ message Component {
     string power_state = 8;  // Current power state (synced from external system by inventory loop)
     ComponentOperationStatus status = 9;
     LeakStatus leak_status = 10;  // Coolant leak detection status (set by the leak-detection loop)
-    UUID nvl_domain_id = 11;  // Core NVLink Domain whose discovered members include this component; omitted otherwise
+    UUID nvl_domain_id = 11;  // Not set on responses: Core NVLink Domain IDs are strings, see nvl_domain_external_id
     TaskStats task_stats = 12;  // Active Tasks that explicitly target this component.
     string rack_external_id = 13;
     LeakHandlingStatus leak_handling_status = 14;  // Flow's leakage-handling status for this component.
     HealthReport health = 15;  // Latest Core aggregate health snapshot mirrored by inventory sync.
-    optional string nvl_domain_external_id = 16; // nvl_domain_id as a string.
+    optional string nvl_domain_external_id = 16; // Core NVLink Domain whose discovered members include this component; omitted otherwise
 }
 
 message Rack {
     DeviceInfo info = 1;
     Location location = 2;
     repeated Component components = 3;
-    repeated UUID nvl_domain_ids = 4;  // Core NVLink Domains with a discovered member in this rack, ascending
+    repeated UUID nvl_domain_ids = 4;  // Not set on responses: Core NVLink Domain IDs are strings, see nvl_domain_external_ids
     TaskStats task_stats = 5;  // All active Tasks on this rack, including component-scoped Tasks.
     string external_id = 6;
     // Operability phase aggregated from component phases.
     Phase operation_status = 7;
     HealthReport health = 8;  // Latest Core aggregate health snapshot mirrored by inventory sync.
     optional string rack_profile_id = 9; // Core rack profile mirrored by expected inventory sync.
-    repeated string nvl_domain_external_ids = 10; // nvl_domain_ids as strings.
+    repeated string nvl_domain_external_ids = 10; // Core NVLink Domains with a discovered member in this rack, ascending
     // Output only. Absent on older servers; ignored on inventory writes.
     RackOperationStatusDetails operation_status_details = 11;
 }
@@ -593,7 +593,7 @@ message GetNVLinkDomainRequest {
 
 // NVLinkDomain is a Core-owned NVLink domain, read from Core on each request.
 message NVLinkDomain {
-    string id = 1;  // Core domain UUID.
+    string id = 1;  // Core domain ID; a Core-managed domain uses its rack group ID.
     string name = 2;
     // Topology shared by the rack profiles of the racks holding the discovered
     // members; absent when unknown or when the racks disagree.
@@ -624,7 +624,7 @@ message NVLinkDomainMember {
 }
 
 message DeleteNVLinkDomainRequest {
-    string id = 1;  // Core domain UUID.
+    string id = 1;  // Core domain ID.
 }
 
 message GetNVLinkDomainResponse {
@@ -2119,9 +2119,9 @@ message NVLDomainTargets {
 // components at its discovered members.
 message NVLDomainTarget {
     oneof identifier {
-        UUID id = 1;        // Core NVLink domain UUID
+        UUID id = 1;        // Names the Core NVLink domain whose ID is this UUID's text
         string name = 2;    // Unsupported: Core domain names are not unique
-        string external_id = 4;  // Core NVLink domain UUID as a string
+        string external_id = 4;  // Core NVLink domain ID
     }
     // Optional: filter by component type. Omit (or send an empty list) to include all component types in the domain.
     repeated ComponentType component_types = 3;

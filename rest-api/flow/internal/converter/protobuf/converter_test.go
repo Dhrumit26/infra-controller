@@ -668,7 +668,7 @@ func TestComponentConverter(t *testing.T) {
 func TestNVLinkDomainTo(t *testing.T) {
 	deletedAt := time.Date(2026, time.December, 13, 9, 0, 0, 0, time.UTC)
 	domain := &nicoapi.NVLinkDomain{
-		ID:                  uuid.New(),
+		ID:                  "group-01",
 		RackGroupID:         "group-01",
 		Name:                new("domain-a"),
 		Members:             []nicoapi.NVLinkDomainMember{{RackIndex: 1, SlotIndex: 2, ComponentType: "Compute"}},
@@ -690,7 +690,7 @@ func TestNVLinkDomainTo(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := NVLinkDomainTo(domain, components, tc.withComponents)
-			assert.Equal(t, domain.ID.String(), got.GetId())
+			assert.Equal(t, domain.ID, got.GetId())
 			assert.Equal(t, "group-01", got.GetRackGroupId())
 			assert.Equal(t, "domain-a", got.GetName())
 			assert.Equal(t, []*pb.NVLinkDomainMember{{RackIndex: 1, SlotIndex: 2, ComponentType: "Compute"}}, got.GetMembers())

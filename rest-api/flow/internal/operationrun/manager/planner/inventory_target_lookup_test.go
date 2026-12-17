@@ -142,7 +142,7 @@ func TestInventoryTargetLookupTargetsFromComponentSpec(t *testing.T) {
 }
 
 func TestInventoryTargetLookupTargetsFromNVLDomainSpecMergesTargetsBeforeLimit(t *testing.T) {
-	domainID := uuid.New()
+	domainID := "group-01"
 	rackID := uuid.New()
 	computeID := uuid.New()
 	nvSwitchID := uuid.New()
@@ -170,11 +170,11 @@ func TestInventoryTargetLookupTargetsFromNVLDomainSpecMergesTargetsBeforeLimit(t
 		&operation.TargetSpec{
 			NVLDomains: []operation.NVLDomainTarget{
 				{
-					Identifier:     identifier.Identifier{ID: domainID},
+					Identifier:     identifier.Identifier{ExternalID: domainID},
 					ComponentTypes: []devicetypes.ComponentType{devicetypes.ComponentTypeCompute},
 				},
 				{
-					Identifier:     identifier.Identifier{ID: domainID},
+					Identifier:     identifier.Identifier{ExternalID: domainID},
 					ComponentTypes: []devicetypes.ComponentType{devicetypes.ComponentTypeNVSwitch},
 				},
 			},
@@ -472,7 +472,7 @@ func (s *fakeInventoryTargetSource) GetComponentsByExternalIDs(
 
 type fakeNVLinkDomainReader struct{ domain *nicoapi.NVLinkDomain }
 
-func (f fakeNVLinkDomainReader) GetNVLinkDomain(_ context.Context, id uuid.UUID) (*nicoapi.NVLinkDomain, error) {
+func (f fakeNVLinkDomainReader) GetNVLinkDomain(_ context.Context, id string) (*nicoapi.NVLinkDomain, error) {
 	if f.domain == nil || f.domain.ID != id {
 		return nil, status.Error(codes.NotFound, "no domain")
 	}

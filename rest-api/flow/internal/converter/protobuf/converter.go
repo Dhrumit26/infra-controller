@@ -853,7 +853,7 @@ func ComponentOperationStatusTo(s *types.ComponentOperationStatus) *pb.Component
 // phases; the components themselves are returned only when requested.
 func NVLinkDomainTo(domain *nicoapi.NVLinkDomain, components []*component.Component, withComponents bool) *pb.NVLinkDomain {
 	d := &pb.NVLinkDomain{
-		Id:             domain.ID.String(),
+		Id:             domain.ID,
 		RackGroupId:    domain.RackGroupID,
 		Members:        make([]*pb.NVLinkDomainMember, 0, len(domain.Members)),
 		LifecycleState: domain.LifecycleState,

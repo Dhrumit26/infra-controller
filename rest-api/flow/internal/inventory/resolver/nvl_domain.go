@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
@@ -21,7 +22,7 @@ import (
 
 // NVLinkDomainReader reads NVLink Domains from Core, which owns them.
 type NVLinkDomainReader interface {
-	GetNVLinkDomain(context.Context, uuid.UUID) (*nicoapi.NVLinkDomain, error)
+	GetNVLinkDomain(context.Context, string) (*nicoapi.NVLinkDomain, error)
 }
 
 // ComponentsByExternalIDReader finds Flow components by their Core IDs.
@@ -35,17 +36,17 @@ var coreMemberTypes = map[string]devicetypes.ComponentType{
 	"Switch":  devicetypes.ComponentTypeNVSwitch,
 }
 
-// NVLinkDomainID returns the Core Domain UUID an identifier names. Core Domain
-// names are not unique, so a name alone cannot identify a Domain.
-func NVLinkDomainID(id identifier.Identifier) (uuid.UUID, error) {
+// NVLinkDomainID returns the Core Domain ID an identifier names. A UUID
+// identifier names the Domain whose ID is that UUID's text. Core Domain names
+// are not unique, so a name alone cannot identify a Domain.
+func NVLinkDomainID(id identifier.Identifier) (string, error) {
+	if strings.TrimSpace(id.ExternalID) != "" {
+		return id.ExternalID, nil
+	}
 	if id.ID != uuid.Nil {
-		return id.ID, nil
+		return id.ID.String(), nil
 	}
-	parsed, err := uuid.Parse(id.ExternalID)
-	if err != nil || parsed == uuid.Nil {
-		return uuid.Nil, status.Error(codes.InvalidArgument, "NVLink domain must be identified by its UUID")
-	}
-	return parsed, nil
+	return "", status.Error(codes.InvalidArgument, "NVLink domain must be identified by its ID")
 }
 
 // NVLinkDomainComponents returns the Flow components of a Domain's discovered

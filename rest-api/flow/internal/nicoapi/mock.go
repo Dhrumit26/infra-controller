@@ -9,7 +9,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -341,7 +340,7 @@ func (c *mockClient) GetNVLinkDomains(_ context.Context) ([]NVLinkDomain, error)
 	return slices.Clone(c.nvLinkDomains), nil
 }
 
-func (c *mockClient) GetNVLinkDomain(_ context.Context, id uuid.UUID) (*NVLinkDomain, error) {
+func (c *mockClient) GetNVLinkDomain(_ context.Context, id string) (*NVLinkDomain, error) {
 	for i := range c.nvLinkDomains {
 		if c.nvLinkDomains[i].ID == id {
 			domain := c.nvLinkDomains[i]
@@ -352,7 +351,7 @@ func (c *mockClient) GetNVLinkDomain(_ context.Context, id uuid.UUID) (*NVLinkDo
 }
 
 // DeleteNVLinkDomain marks a mock Domain's deletion as requested, as Core does.
-func (c *mockClient) DeleteNVLinkDomain(_ context.Context, id uuid.UUID) error {
+func (c *mockClient) DeleteNVLinkDomain(_ context.Context, id string) error {
 	for i := range c.nvLinkDomains {
 		if c.nvLinkDomains[i].ID == id {
 			now := time.Now()

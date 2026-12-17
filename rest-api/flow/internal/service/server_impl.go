@@ -231,7 +231,7 @@ func (rs *FlowServerImpl) GetListOfNVLinkDomains(ctx context.Context, req *pb.Ge
 		if order != 0 {
 			return order
 		}
-		return cmp.Compare(a.ID.String(), b.ID.String())
+		return cmp.Compare(a.ID, b.ID)
 	})
 	total := len(matched)
 	start := min(page.Offset, total)
@@ -284,9 +284,9 @@ func (rs *FlowServerImpl) nvLinkDomainTo(ctx context.Context, domain *nicoapi.NV
 		if err := rs.populateTaskDerivedFields(ctx, nil, result.GetComponents()); err != nil {
 			return nil, err
 		}
-		domainID := domain.ID.String()
+		domainID := domain.ID
 		for _, c := range result.GetComponents() {
-			c.NvlDomainId = protobuf.UUIDTo(domain.ID)
+			c.NvlDomainId = nil
 			c.NvlDomainExternalId = &domainID
 		}
 	}

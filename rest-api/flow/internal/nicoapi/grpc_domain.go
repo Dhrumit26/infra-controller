@@ -8,8 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-
-	"github.com/google/uuid"
+	"strings"
 
 	corev1 "github.com/NVIDIA/infra-controller/rest-api/proto/core/gen/v1"
 )
@@ -63,10 +62,10 @@ func (c *grpcClient) GetNVLinkDomains(ctx context.Context) ([]NVLinkDomain, erro
 }
 
 // GetNVLinkDomain reads one Domain, preserving Core's status code.
-func (c *grpcClient) GetNVLinkDomain(ctx context.Context, id uuid.UUID) (*NVLinkDomain, error) {
+func (c *grpcClient) GetNVLinkDomain(ctx context.Context, id string) (*NVLinkDomain, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.grpcTimeout)
 	defer cancel()
-	domain, err := c.gclient.GetNvLinkDomain(ctx, &corev1.NvLinkDomainRequest{Id: &corev1.UUID{Value: id.String()}})
+	domain, err := c.gclient.GetNvLinkDomain(ctx, &corev1.NvLinkDomainRequest{Id: &corev1.UUID{Value: id}})
 	if err != nil {
 		return nil, err
 	}
@@ -78,19 +77,19 @@ func (c *grpcClient) GetNVLinkDomain(ctx context.Context, id uuid.UUID) (*NVLink
 }
 
 // DeleteNVLinkDomain asks Core to delete a Domain, preserving Core's status code.
-func (c *grpcClient) DeleteNVLinkDomain(ctx context.Context, id uuid.UUID) error {
+func (c *grpcClient) DeleteNVLinkDomain(ctx context.Context, id string) error {
 	ctx, cancel := context.WithTimeout(ctx, c.grpcTimeout)
 	defer cancel()
-	_, err := c.gclient.DeleteNvLinkDomain(ctx, &corev1.NvLinkDomainRequest{Id: &corev1.UUID{Value: id.String()}})
+	_, err := c.gclient.DeleteNvLinkDomain(ctx, &corev1.NvLinkDomainRequest{Id: &corev1.UUID{Value: id}})
 	return err
 }
 
 // nvLinkDomainFromCore rejects declarations Core's own validation forbids, so
 // Flow never reports or targets a malformed Domain.
 func nvLinkDomainFromCore(domain *corev1.NvLinkDomain) (NVLinkDomain, error) {
-	id, err := uuid.Parse(domain.GetId().GetValue())
-	if err != nil || id == uuid.Nil {
-		return NVLinkDomain{}, fmt.Errorf("NVLink domain has invalid ID %q", domain.GetId().GetValue())
+	id := domain.GetId().GetValue()
+	if strings.TrimSpace(id) == "" {
+		return NVLinkDomain{}, fmt.Errorf("NVLink domain has invalid ID %q", id)
 	}
 	result := NVLinkDomain{
 		ID:                id,

@@ -2668,12 +2668,12 @@ type Component struct {
 	PowerState          string                    `protobuf:"bytes,8,opt,name=power_state,json=powerState,proto3" json:"power_state,omitempty"` // Current power state (synced from external system by inventory loop)
 	Status              *ComponentOperationStatus `protobuf:"bytes,9,opt,name=status,proto3" json:"status,omitempty"`
 	LeakStatus          LeakStatus                `protobuf:"varint,10,opt,name=leak_status,json=leakStatus,proto3,enum=v1.LeakStatus" json:"leak_status,omitempty"` // Coolant leak detection status (set by the leak-detection loop)
-	NvlDomainId         *UUID                     `protobuf:"bytes,11,opt,name=nvl_domain_id,json=nvlDomainId,proto3" json:"nvl_domain_id,omitempty"`                // Core NVLink Domain whose discovered members include this component; omitted otherwise
+	NvlDomainId         *UUID                     `protobuf:"bytes,11,opt,name=nvl_domain_id,json=nvlDomainId,proto3" json:"nvl_domain_id,omitempty"`                // Not set on responses: Core NVLink Domain IDs are strings, see nvl_domain_external_id
 	TaskStats           *TaskStats                `protobuf:"bytes,12,opt,name=task_stats,json=taskStats,proto3" json:"task_stats,omitempty"`                        // Active Tasks that explicitly target this component.
 	RackExternalId      string                    `protobuf:"bytes,13,opt,name=rack_external_id,json=rackExternalId,proto3" json:"rack_external_id,omitempty"`
 	LeakHandlingStatus  LeakHandlingStatus        `protobuf:"varint,14,opt,name=leak_handling_status,json=leakHandlingStatus,proto3,enum=v1.LeakHandlingStatus" json:"leak_handling_status,omitempty"` // Flow's leakage-handling status for this component.
 	Health              *HealthReport             `protobuf:"bytes,15,opt,name=health,proto3" json:"health,omitempty"`                                                                                 // Latest Core aggregate health snapshot mirrored by inventory sync.
-	NvlDomainExternalId *string                   `protobuf:"bytes,16,opt,name=nvl_domain_external_id,json=nvlDomainExternalId,proto3,oneof" json:"nvl_domain_external_id,omitempty"`                  // nvl_domain_id as a string.
+	NvlDomainExternalId *string                   `protobuf:"bytes,16,opt,name=nvl_domain_external_id,json=nvlDomainExternalId,proto3,oneof" json:"nvl_domain_external_id,omitempty"`                  // Core NVLink Domain whose discovered members include this component; omitted otherwise
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -2825,14 +2825,14 @@ type Rack struct {
 	Info         *DeviceInfo            `protobuf:"bytes,1,opt,name=info,proto3" json:"info,omitempty"`
 	Location     *Location              `protobuf:"bytes,2,opt,name=location,proto3" json:"location,omitempty"`
 	Components   []*Component           `protobuf:"bytes,3,rep,name=components,proto3" json:"components,omitempty"`
-	NvlDomainIds []*UUID                `protobuf:"bytes,4,rep,name=nvl_domain_ids,json=nvlDomainIds,proto3" json:"nvl_domain_ids,omitempty"` // Core NVLink Domains with a discovered member in this rack, ascending
+	NvlDomainIds []*UUID                `protobuf:"bytes,4,rep,name=nvl_domain_ids,json=nvlDomainIds,proto3" json:"nvl_domain_ids,omitempty"` // Not set on responses: Core NVLink Domain IDs are strings, see nvl_domain_external_ids
 	TaskStats    *TaskStats             `protobuf:"bytes,5,opt,name=task_stats,json=taskStats,proto3" json:"task_stats,omitempty"`            // All active Tasks on this rack, including component-scoped Tasks.
 	ExternalId   string                 `protobuf:"bytes,6,opt,name=external_id,json=externalId,proto3" json:"external_id,omitempty"`
 	// Operability phase aggregated from component phases.
 	OperationStatus      Phase         `protobuf:"varint,7,opt,name=operation_status,json=operationStatus,proto3,enum=v1.Phase" json:"operation_status,omitempty"`
 	Health               *HealthReport `protobuf:"bytes,8,opt,name=health,proto3" json:"health,omitempty"`                                                              // Latest Core aggregate health snapshot mirrored by inventory sync.
 	RackProfileId        *string       `protobuf:"bytes,9,opt,name=rack_profile_id,json=rackProfileId,proto3,oneof" json:"rack_profile_id,omitempty"`                   // Core rack profile mirrored by expected inventory sync.
-	NvlDomainExternalIds []string      `protobuf:"bytes,10,rep,name=nvl_domain_external_ids,json=nvlDomainExternalIds,proto3" json:"nvl_domain_external_ids,omitempty"` // nvl_domain_ids as strings.
+	NvlDomainExternalIds []string      `protobuf:"bytes,10,rep,name=nvl_domain_external_ids,json=nvlDomainExternalIds,proto3" json:"nvl_domain_external_ids,omitempty"` // Core NVLink Domains with a discovered member in this rack, ascending
 	// Output only. Absent on older servers; ignored on inventory writes.
 	OperationStatusDetails *RackOperationStatusDetails `protobuf:"bytes,11,opt,name=operation_status_details,json=operationStatusDetails,proto3" json:"operation_status_details,omitempty"`
 	unknownFields          protoimpl.UnknownFields
@@ -5137,7 +5137,7 @@ func (x *GetNVLinkDomainRequest) GetWithComponents() bool {
 // NVLinkDomain is a Core-owned NVLink domain, read from Core on each request.
 type NVLinkDomain struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // Core domain UUID.
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // Core domain ID; a Core-managed domain uses its rack group ID.
 	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// Topology shared by the rack profiles of the racks holding the discovered
 	// members; absent when unknown or when the racks disagree.
@@ -5332,7 +5332,7 @@ func (x *NVLinkDomainMember) GetComponentType() string {
 
 type DeleteNVLinkDomainRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // Core domain UUID.
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // Core domain ID.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11085,7 +11085,8 @@ type TaskSchedule struct {
 	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	// operation_type identifies the kind of operation this schedule runs.
 	// Values: "POWER_ON", "POWER_OFF", "POWER_RESET", "BRING_UP", "INGEST",
-	//         "UPGRADE_FIRMWARE", "DOWNGRADE_FIRMWARE", "ROLLBACK_FIRMWARE".
+	//
+	//	"UPGRADE_FIRMWARE", "DOWNGRADE_FIRMWARE", "ROLLBACK_FIRMWARE".
 	OperationType string `protobuf:"bytes,10,opt,name=operation_type,json=operationType,proto3" json:"operation_type,omitempty"`
 	// description is a human-readable summary of the operation and its key parameters,
 	// e.g. "Power Reset (forced)" or "Upgrade Firmware to v2.3.1".
@@ -15259,7 +15260,7 @@ type isNVLDomainTarget_Identifier interface {
 }
 
 type NVLDomainTarget_Id struct {
-	Id *UUID `protobuf:"bytes,1,opt,name=id,proto3,oneof"` // Core NVLink domain UUID
+	Id *UUID `protobuf:"bytes,1,opt,name=id,proto3,oneof"` // Names the Core NVLink domain whose ID is this UUID's text
 }
 
 type NVLDomainTarget_Name struct {
@@ -15267,7 +15268,7 @@ type NVLDomainTarget_Name struct {
 }
 
 type NVLDomainTarget_ExternalId struct {
-	ExternalId string `protobuf:"bytes,4,opt,name=external_id,json=externalId,proto3,oneof"` // Core NVLink domain UUID as a string
+	ExternalId string `protobuf:"bytes,4,opt,name=external_id,json=externalId,proto3,oneof"` // Core NVLink domain ID
 }
 
 func (*NVLDomainTarget_Id) isNVLDomainTarget_Identifier() {}

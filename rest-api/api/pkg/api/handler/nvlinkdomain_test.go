@@ -189,7 +189,8 @@ func testNVLinkDomainRead(t *testing.T, list bool) {
 
 func TestDeleteNVLinkDomainHandler_Handle(t *testing.T) {
 	fixture := newNVLinkDomainHandlerTestFixture(t)
-	domainID := uuid.NewString()
+	// A Core-managed Domain's ID is its rack group ID.
+	domainID := "group-01"
 	for _, tc := range []struct {
 		name      string
 		id        string
@@ -198,7 +199,7 @@ func TestDeleteNVLinkDomainHandler_Handle(t *testing.T) {
 		status    int
 	}{
 		{name: "accepted", id: domainID, status: http.StatusAccepted},
-		{name: "not a UUID", id: "group-01", status: http.StatusBadRequest},
+		{name: "blank ID", id: " ", status: http.StatusBadRequest},
 		{name: "tenant forbidden", id: domainID, tenant: true, status: http.StatusForbidden},
 		{
 			name: "Core not found", id: domainID, status: http.StatusNotFound,

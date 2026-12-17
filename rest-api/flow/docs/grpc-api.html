@@ -2011,7 +2011,7 @@ not returned as a conflict against the proposed replacement operation. </p></td>
                   <td>nvl_domain_id</td>
                   <td><a href="#v1.UUID">UUID</a></td>
                   <td></td>
-                  <td><p>Core NVLink Domain whose discovered members include this component; omitted otherwise </p></td>
+                  <td><p>Not set on responses: Core NVLink Domain IDs are strings, see nvl_domain_external_id </p></td>
                 </tr>
 
                 <tr>
@@ -2046,7 +2046,7 @@ not returned as a conflict against the proposed replacement operation. </p></td>
                   <td>nvl_domain_external_id</td>
                   <td><a href="#string">string</a></td>
                   <td>optional</td>
-                  <td><p>nvl_domain_id as a string. </p></td>
+                  <td><p>Core NVLink Domain whose discovered members include this component; omitted otherwise </p></td>
                 </tr>
 
             </tbody>
@@ -2860,7 +2860,7 @@ registered by Flow. Supported value: &#34;hardware.leak.detected&#34;. </p></td>
                   <td>id</td>
                   <td><a href="#string">string</a></td>
                   <td></td>
-                  <td><p>Core domain UUID. </p></td>
+                  <td><p>Core domain ID. </p></td>
                 </tr>
 
             </tbody>
@@ -6341,7 +6341,7 @@ accept this flag. </p></td>
                   <td>id</td>
                   <td><a href="#v1.UUID">UUID</a></td>
                   <td></td>
-                  <td><p>Core NVLink domain UUID </p></td>
+                  <td><p>Names the Core NVLink domain whose ID is this UUID&#39;s text </p></td>
                 </tr>
 
                 <tr>
@@ -6355,7 +6355,7 @@ accept this flag. </p></td>
                   <td>external_id</td>
                   <td><a href="#string">string</a></td>
                   <td></td>
-                  <td><p>Core NVLink domain UUID as a string </p></td>
+                  <td><p>Core NVLink domain ID </p></td>
                 </tr>
 
                 <tr>
@@ -6410,7 +6410,7 @@ accept this flag. </p></td>
                   <td>id</td>
                   <td><a href="#string">string</a></td>
                   <td></td>
-                  <td><p>Core domain UUID. </p></td>
+                  <td><p>Core domain ID; a Core-managed domain uses its rack group ID. </p></td>
                 </tr>
 
                 <tr>
@@ -8860,7 +8860,7 @@ conflict_strategy is CONFLICT_STRATEGY_QUEUE. </p></td>
                   <td>nvl_domain_ids</td>
                   <td><a href="#v1.UUID">UUID</a></td>
                   <td>repeated</td>
-                  <td><p>Core NVLink Domains with a discovered member in this rack, ascending </p></td>
+                  <td><p>Not set on responses: Core NVLink Domain IDs are strings, see nvl_domain_external_ids </p></td>
                 </tr>
 
                 <tr>
@@ -8902,7 +8902,7 @@ conflict_strategy is CONFLICT_STRATEGY_QUEUE. </p></td>
                   <td>nvl_domain_external_ids</td>
                   <td><a href="#string">string</a></td>
                   <td>repeated</td>
-                  <td><p>nvl_domain_ids as strings. </p></td>
+                  <td><p>Core NVLink Domains with a discovered member in this rack, ascending </p></td>
                 </tr>
 
                 <tr>

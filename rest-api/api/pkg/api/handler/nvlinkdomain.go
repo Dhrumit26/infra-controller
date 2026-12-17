@@ -203,8 +203,8 @@ func (dndh DeleteNVLinkDomainHandler) Handle(c echo.Context) error {
 
 	domainID := c.Param("id")
 	cotel.SetAttribute(handlerSpan, attribute.String("domain_id", domainID))
-	if _, err := uuid.Parse(domainID); err != nil {
-		return cutil.NewAPIErrorResponse(c, http.StatusBadRequest, "Invalid NVLink Domain ID specified in URL", nil)
+	if err := model.ValidateNVLinkDomainID(domainID); err != nil {
+		return cutil.NewAPIErrorResponse(c, http.StatusBadRequest, err.Error(), nil)
 	}
 
 	var apiRequest model.APINVLinkDomainDeleteRequest
@@ -227,7 +227,7 @@ func (dndh DeleteNVLinkDomainHandler) Handle(c echo.Context) error {
 		ctx, logger, stc,
 		flowv1.Flow_DeleteNVLinkDomain_FullMethodName,
 		&flowv1.DeleteNVLinkDomainRequest{Id: domainID}, nil,
-		fmt.Sprintf("nvlink-domain-delete-%s-%s", site.ID, domainID), temporalEnums.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING,
+		fmt.Sprintf("nvlink-domain-delete-%s-%s", site.ID, common.RequestHash(domainID)), temporalEnums.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING,
 	)
 	if proxyErr != nil {
 		return cutil.NewAPIErrorResponse(c, proxyErr.Code, proxyErr.Message, nil)
@@ -510,7 +510,7 @@ func NewUpdateNVLinkDomainPowerStateHandler(
 // @Produce json
 // @Security ApiKeyAuth
 // @Param org path string true "Name of NGC organization"
-// @Param id path string true "UUID of the NVLink Domain"
+// @Param id path string true "ID of the NVLink Domain"
 // @Param body body model.APIUpdatePowerStateRequest true "NVLink Domain power control request"
 // @Success 200 {object} model.APIUpdatePowerStateResponse
 // @Router /v2/org/{org}/nico/domain/nvlink/{id}/power [patch]
@@ -730,7 +730,7 @@ func (h BatchUpdateNVLinkDomainPowerStateHandler) Handle(c echo.Context) error {
 }
 
 // UpdateNVLinkDomainFirmwareHandler updates firmware on one NVLink Domain identified by
-// UUID.
+// ID.
 type UpdateNVLinkDomainFirmwareHandler struct {
 	dbSession *cdb.Session
 	scp       *sc.ClientPool
@@ -755,7 +755,7 @@ func NewUpdateNVLinkDomainFirmwareHandler(
 // @Produce json
 // @Security ApiKeyAuth
 // @Param org path string true "Name of NGC organization"
-// @Param id path string true "UUID of the NVLink Domain"
+// @Param id path string true "ID of the NVLink Domain"
 // @Param body body model.APINVLinkDomainFirmwareUpdateRequest true "NVLink Domain firmware update request"
 // @Success 200 {object} model.APIUpdateFirmwareResponse
 // @Router /v2/org/{org}/nico/domain/nvlink/{id}/firmware [patch]

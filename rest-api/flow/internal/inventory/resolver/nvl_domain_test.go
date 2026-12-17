@@ -22,7 +22,10 @@ import (
 )
 
 func TestResolveNVLDomainComponentTargets(t *testing.T) {
-	domainID := uuid.New()
+	// A Core-managed Domain's ID is its rack group ID.
+	domainID := "group-01"
+	// Domains created before string IDs keep their UUID text.
+	uuidDomainID := uuid.New()
 	computeUUID, switchUUID, shelfUUID := uuid.New(), uuid.New(), uuid.New()
 	inventory := fakeComponentsByExternalID{
 		"machine-1": {Type: devicetypes.ComponentTypeCompute, ComponentID: "machine-1", Info: deviceinfo.DeviceInfo{ID: computeUUID}},
@@ -46,7 +49,7 @@ func TestResolveNVLDomainComponentTargets(t *testing.T) {
 		}
 		return domain
 	}
-	byID := identifier.Identifier{ID: domainID}
+	byID := identifier.Identifier{ExternalID: domainID}
 
 	tests := []struct {
 		name     string
@@ -59,9 +62,15 @@ func TestResolveNVLDomainComponentTargets(t *testing.T) {
 		wantErr  string
 	}{
 		{
-			name:   "resolves discovered members by external UUID",
-			target: operation.NVLDomainTarget{Identifier: identifier.Identifier{ExternalID: domainID.String()}},
+			name:   "resolves discovered members by Domain ID",
+			target: operation.NVLDomainTarget{Identifier: byID},
 			domain: discovered(nil),
+			want:   []operation.ComponentTarget{{UUID: computeUUID}, {UUID: switchUUID}},
+		},
+		{
+			name:   "a UUID names the Domain whose ID is that UUID's text",
+			target: operation.NVLDomainTarget{Identifier: identifier.Identifier{ID: uuidDomainID}},
+			domain: discovered(func(d *nicoapi.NVLinkDomain) { d.ID = uuidDomainID.String() }),
 			want:   []operation.ComponentTarget{{UUID: computeUUID}, {UUID: switchUUID}},
 		},
 		{
@@ -152,7 +161,7 @@ type fakeNVLinkDomainReader struct {
 	err    error
 }
 
-func (f fakeNVLinkDomainReader) GetNVLinkDomain(_ context.Context, id uuid.UUID) (*nicoapi.NVLinkDomain, error) {
+func (f fakeNVLinkDomainReader) GetNVLinkDomain(_ context.Context, id string) (*nicoapi.NVLinkDomain, error) {
 	if f.err != nil {
 		return nil, f.err
 	}

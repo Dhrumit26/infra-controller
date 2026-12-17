@@ -1310,7 +1310,7 @@ func TestResolveComponentTarget_ExternalID(t *testing.T) {
 
 func TestResolveNVLDomainScopeMaterializesMembers(t *testing.T) {
 	mgr := newMockManager()
-	domain := nicoapi.NVLinkDomain{ID: uuid.New()}
+	domain := nicoapi.NVLinkDomain{ID: "group-01"}
 	rackIDs := []uuid.UUID{uuid.New(), uuid.New()}
 	var computeIDs []uuid.UUID
 	for i, rackID := range rackIDs {
@@ -1331,7 +1331,7 @@ func TestResolveNVLDomainScopeMaterializesMembers(t *testing.T) {
 
 	scopes, err := server.resolveNVLDomainScope(
 		context.Background(),
-		[]operation.NVLDomainTarget{{Identifier: identifier.Identifier{ID: domain.ID}}},
+		[]operation.NVLDomainTarget{{Identifier: identifier.Identifier{ExternalID: domain.ID}}},
 	)
 	require.NoError(t, err)
 	require.Len(t, scopes, 2)

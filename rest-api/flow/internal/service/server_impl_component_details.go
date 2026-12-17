@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -58,8 +57,8 @@ type componentFirmwareReader interface {
 // copy of them, so every Domain read goes to Core.
 type nvLinkDomainClient interface {
 	GetNVLinkDomains(context.Context) ([]nicoapi.NVLinkDomain, error)
-	GetNVLinkDomain(context.Context, uuid.UUID) (*nicoapi.NVLinkDomain, error)
-	DeleteNVLinkDomain(context.Context, uuid.UUID) error
+	GetNVLinkDomain(context.Context, string) (*nicoapi.NVLinkDomain, error)
+	DeleteNVLinkDomain(context.Context, string) error
 	FindSwitchNVLinkDomainUUIDs(context.Context, []string) (map[string]string, error)
 }
 

@@ -912,7 +912,7 @@ func TestFlowServerImpl_sortComponents(t *testing.T) {
 func TestGetComponents_NVLinkDomainTarget(t *testing.T) {
 	mgr := newMockManager()
 	rackID, _ := setupValidateTestData(mgr)
-	domain := nicoapi.NVLinkDomain{ID: uuid.New()}
+	domain := nicoapi.NVLinkDomain{ID: "group-01"}
 	for i := range mgr.racks[rackID].Components {
 		comp := &mgr.racks[rackID].Components[i]
 		comp.ComponentID = comp.Info.Name
@@ -937,16 +937,16 @@ func TestGetComponents_NVLinkDomainTarget(t *testing.T) {
 				NvlDomains: &pb.NVLDomainTargets{
 					Targets: []*pb.NVLDomainTarget{
 						{
-							Identifier: &pb.NVLDomainTarget_Id{
-								Id: &pb.UUID{Id: domainID.String()},
+							Identifier: &pb.NVLDomainTarget_ExternalId{
+								ExternalId: domainID,
 							},
 							ComponentTypes: []pb.ComponentType{
 								pb.ComponentType_COMPONENT_TYPE_COMPUTE,
 							},
 						},
 						{
-							Identifier: &pb.NVLDomainTarget_Id{
-								Id: &pb.UUID{Id: domainID.String()},
+							Identifier: &pb.NVLDomainTarget_ExternalId{
+								ExternalId: domainID,
 							},
 							ComponentTypes: []pb.ComponentType{
 								pb.ComponentType_COMPONENT_TYPE_COMPUTE,

@@ -396,7 +396,7 @@ func TestResolveTargetSpecToRacks_RackFetchErrorTakesPrecedenceOverNilRack(t *te
 }
 
 func TestResolveTargetSpecToRacks_NVLinkDomainTargets(t *testing.T) {
-	domainID := uuid.New()
+	domainID := "group-01"
 	rackID := uuid.New()
 	computeID := uuid.New()
 	nvSwitchID := uuid.New()
@@ -425,7 +425,7 @@ func TestResolveTargetSpecToRacks_NVLinkDomainTargets(t *testing.T) {
 		domains,
 		&operation.TargetSpec{
 			NVLDomains: []operation.NVLDomainTarget{{
-				Identifier:     identifier.Identifier{ExternalID: domainID.String()},
+				Identifier:     identifier.Identifier{ExternalID: domainID},
 				ComponentTypes: []devicetypes.ComponentType{devicetypes.ComponentTypeCompute},
 			}},
 		},
@@ -438,7 +438,7 @@ func TestResolveTargetSpecToRacks_NVLinkDomainTargets(t *testing.T) {
 
 type fakeNVLinkDomainReader struct{ domain *nicoapi.NVLinkDomain }
 
-func (f fakeNVLinkDomainReader) GetNVLinkDomain(_ context.Context, id uuid.UUID) (*nicoapi.NVLinkDomain, error) {
+func (f fakeNVLinkDomainReader) GetNVLinkDomain(_ context.Context, id string) (*nicoapi.NVLinkDomain, error) {
 	if f.domain == nil || f.domain.ID != id {
 		return nil, status.Error(codes.NotFound, "no domain")
 	}

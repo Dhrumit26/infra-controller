@@ -4,7 +4,6 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"maps"
 	"slices"
@@ -31,7 +30,8 @@ func (rs *FlowServerImpl) populateDerivedFields(
 // populateNVLinkDomains sets the Core NVLink Domains of the returned racks and
 // components. A component belongs to the Domain whose discovered members
 // include it; a rack belongs to every Domain with a member in it. The fields
-// stay empty without a Core client.
+// stay empty without a Core client. Core Domain IDs are strings, so only the
+// external ID fields carry them.
 func (rs *FlowServerImpl) populateNVLinkDomains(
 	ctx context.Context,
 	racks []*pb.Rack,
@@ -61,7 +61,7 @@ func (rs *FlowServerImpl) populateNVLinkDomains(
 	if err != nil {
 		return err
 	}
-	memberDomain := make(map[string]uuid.UUID)
+	memberDomain := make(map[string]string)
 	for _, domain := range domains {
 		for _, id := range slices.Concat(domain.ComputeMachineIDs, domain.SwitchIDs) {
 			memberDomain[id] = domain.ID
@@ -73,9 +73,7 @@ func (rs *FlowServerImpl) populateNVLinkDomains(
 			continue
 		}
 		if id, ok := memberDomain[c.GetComponentId()]; ok {
-			c.NvlDomainId = protobuf.UUIDTo(id)
-			externalID := id.String()
-			c.NvlDomainExternalId = &externalID
+			c.NvlDomainExternalId = &id
 		}
 	}
 
@@ -86,7 +84,7 @@ func (rs *FlowServerImpl) populateNVLinkDomains(
 	if err != nil {
 		return err
 	}
-	rackDomains := make(map[uuid.UUID][]uuid.UUID)
+	rackDomains := make(map[uuid.UUID][]string)
 	for _, member := range members {
 		if member == nil || member.RackID == uuid.Nil {
 			continue
@@ -101,11 +99,8 @@ func (rs *FlowServerImpl) populateNVLinkDomains(
 			continue
 		}
 		ids := rackDomains[protobuf.UUIDFrom(r.GetInfo().GetId())]
-		slices.SortFunc(ids, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
-		for _, id := range ids {
-			r.NvlDomainIds = append(r.NvlDomainIds, protobuf.UUIDTo(id))
-			r.NvlDomainExternalIds = append(r.NvlDomainExternalIds, id.String())
-		}
+		slices.Sort(ids)
+		r.NvlDomainExternalIds = append(r.NvlDomainExternalIds, ids...)
 	}
 	return nil
 }

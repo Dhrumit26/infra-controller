@@ -10,8 +10,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/NVIDIA/infra-controller/rest-api/flow/pkg/types"
 	corev1 "github.com/NVIDIA/infra-controller/rest-api/proto/core/gen/v1"
 )
@@ -86,10 +84,10 @@ type Client interface {
 	// those whose deletion is in progress.
 	GetNVLinkDomains(ctx context.Context) ([]NVLinkDomain, error)
 	// GetNVLinkDomain returns one Core Domain, preserving Core's NotFound.
-	GetNVLinkDomain(ctx context.Context, id uuid.UUID) (*NVLinkDomain, error)
+	GetNVLinkDomain(ctx context.Context, id string) (*NVLinkDomain, error)
 	// DeleteNVLinkDomain asks Core to delete a Domain. Core keeps the Domain,
 	// with its deletion time set, until its controller completes removal.
-	DeleteNVLinkDomain(ctx context.Context, id uuid.UUID) error
+	DeleteNVLinkDomain(ctx context.Context, id string) error
 
 	// FindPowerShelfControllerStates is the power-shelf equivalent of
 	// FindSwitchControllerStates.

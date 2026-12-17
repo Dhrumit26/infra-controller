@@ -6,8 +6,6 @@ package nicoapi
 import (
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/NVIDIA/infra-controller/rest-api/flow/pkg/types"
 	corev1 "github.com/NVIDIA/infra-controller/rest-api/proto/core/gen/v1"
 )
@@ -482,7 +480,8 @@ type ExpectedRackDetail struct {
 // observed lifecycle. Lifecycle fields are nil until Core's controller has
 // initialized the Domain.
 type NVLinkDomain struct {
-	ID          uuid.UUID
+	// ID is Core's Domain ID: a Core-managed Domain uses its rack group ID.
+	ID          string
 	RackGroupID string
 	// Name is absent when none was supplied. Names are not unique.
 	Name *string

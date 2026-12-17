@@ -25,7 +25,7 @@ var _ MappedNullable = &NVLinkDomain{}
 
 // NVLinkDomain NVLink Domain declared in NICo Core, with the Flow components of its discovered members.
 type NVLinkDomain struct {
-	// NICo Core NVLink Domain UUID.
+	// NICo Core NVLink Domain ID. A Core-managed Domain uses its rack group ID.
 	Id string `json:"id"`
 	// ID of the Expected Rack Group the Domain's members are declared in. Several Domains can share a rack group.
 	RackGroupId string `json:"rackGroupId"`

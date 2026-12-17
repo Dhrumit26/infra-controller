@@ -26,7 +26,7 @@ import (
 type fakeNVLinkDomainClient struct {
 	domains []nicoapi.NVLinkDomain
 	err     error
-	deleted []uuid.UUID
+	deleted []string
 	// observed maps switch IDs to the NMX-C domain UUID Core reports.
 	observed map[string]string
 }
@@ -39,7 +39,7 @@ func (f *fakeNVLinkDomainClient) GetNVLinkDomains(context.Context) ([]nicoapi.NV
 	return f.domains, f.err
 }
 
-func (f *fakeNVLinkDomainClient) GetNVLinkDomain(_ context.Context, id uuid.UUID) (*nicoapi.NVLinkDomain, error) {
+func (f *fakeNVLinkDomainClient) GetNVLinkDomain(_ context.Context, id string) (*nicoapi.NVLinkDomain, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -51,7 +51,7 @@ func (f *fakeNVLinkDomainClient) GetNVLinkDomain(_ context.Context, id uuid.UUID
 	return nil, status.Error(codes.NotFound, "no domain")
 }
 
-func (f *fakeNVLinkDomainClient) DeleteNVLinkDomain(_ context.Context, id uuid.UUID) error {
+func (f *fakeNVLinkDomainClient) DeleteNVLinkDomain(_ context.Context, id string) error {
 	f.deleted = append(f.deleted, id)
 	return f.err
 }
@@ -83,7 +83,7 @@ func (m domainMemberInventory) GetComponentsByExternalIDs(_ context.Context, ids
 }
 
 func TestFlowServerImpl_GetNVLinkDomain(t *testing.T) {
-	domainID := uuid.New()
+	domainID := "group-01"
 	inventory := domainMemberInventory{components: map[string]*component.Component{
 		"machine-1": {
 			Type:        devicetypes.ComponentTypeCompute,
@@ -103,10 +103,10 @@ func TestFlowServerImpl_GetNVLinkDomain(t *testing.T) {
 		noCore bool
 		code   codes.Code
 	}{
-		{name: "by UUID", id: domainID.String()},
-		{name: "missing", id: uuid.NewString(), code: codes.NotFound},
-		{name: "not a UUID", id: "group-01", code: codes.InvalidArgument},
-		{name: "without the NICo provider", id: domainID.String(), noCore: true, code: codes.Unavailable},
+		{name: "by ID", id: domainID},
+		{name: "missing", id: "group-02", code: codes.NotFound},
+		{name: "blank", id: " ", code: codes.InvalidArgument},
+		{name: "without the NICo provider", id: domainID, noCore: true, code: codes.Unavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := &FlowServerImpl{inventoryManager: inventory, nvLinkDomains: core}
@@ -119,7 +119,7 @@ func TestFlowServerImpl_GetNVLinkDomain(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, domainID.String(), got.GetDomain().GetId())
+			assert.Equal(t, domainID, got.GetDomain().GetId())
 			assert.Equal(t, "group-01", got.GetDomain().GetRackGroupId())
 			assert.Equal(t, pb.Phase_PHASE_IN_USE, got.GetDomain().GetOperationStatus())
 			assert.Empty(t, got.GetDomain().GetComponents())
@@ -128,7 +128,7 @@ func TestFlowServerImpl_GetNVLinkDomain(t *testing.T) {
 }
 
 func TestFlowServerImpl_GetNVLinkDomainDerivesClusterAndTopology(t *testing.T) {
-	domainID := uuid.New()
+	domainID := "group-01"
 	cluster := uuid.NewString()
 	rackA, rackB := uuid.New(), uuid.New()
 	profileA, profileB := "GB200_NVL72R1_C2G4_WIWYNN", "GB200_NVL72R1_C2G4_SMC"
@@ -152,19 +152,20 @@ func TestFlowServerImpl_GetNVLinkDomainDerivesClusterAndTopology(t *testing.T) {
 	}
 	server := &FlowServerImpl{inventoryManager: inventory, nvLinkDomains: core}
 
-	got, err := server.GetNVLinkDomain(t.Context(), &pb.GetNVLinkDomainRequest{Id: domainID.String(), WithComponents: true})
+	got, err := server.GetNVLinkDomain(t.Context(), &pb.GetNVLinkDomainRequest{Id: domainID, WithComponents: true})
 	require.NoError(t, err)
 	assert.Equal(t, cluster, got.GetDomain().GetNmxcClusterId())
 	assert.Equal(t, "GB200_NVL72R1_C2G4", got.GetDomain().GetTopology())
 	require.Len(t, got.GetDomain().GetComponents(), 2)
 	for _, c := range got.GetDomain().GetComponents() {
-		assert.Equal(t, domainID.String(), c.GetNvlDomainExternalId(), c.GetComponentId())
+		assert.Equal(t, domainID, c.GetNvlDomainExternalId(), c.GetComponentId())
+		assert.Nil(t, c.GetNvlDomainId(), c.GetComponentId())
 	}
 }
 
 func TestFlowServerImpl_GetListOfNVLinkDomains(t *testing.T) {
 	named := func(id, name string) nicoapi.NVLinkDomain {
-		domain := nicoapi.NVLinkDomain{ID: uuid.MustParse(id)}
+		domain := nicoapi.NVLinkDomain{ID: id}
 		if name != "" {
 			domain.Name = &name
 		}
@@ -226,20 +227,20 @@ func TestFlowServerImpl_GetListOfNVLinkDomains(t *testing.T) {
 }
 
 func TestFlowServerImpl_DeleteNVLinkDomain(t *testing.T) {
-	domainID := uuid.New()
+	domainID := "group-01"
 	for _, tc := range []struct {
 		name    string
 		id      string
 		coreErr error
 		code    codes.Code
-		deleted []uuid.UUID
+		deleted []string
 	}{
-		{name: "deletes by UUID", id: domainID.String(), deleted: []uuid.UUID{domainID}},
-		{name: "not a UUID", id: "group-01", code: codes.InvalidArgument},
+		{name: "deletes by ID", id: domainID, deleted: []string{domainID}},
+		{name: "blank", id: " ", code: codes.InvalidArgument},
 		{
-			name: "preserves Core status", id: domainID.String(),
+			name: "preserves Core status", id: domainID,
 			coreErr: status.Error(codes.FailedPrecondition, "in use"), code: codes.FailedPrecondition,
-			deleted: []uuid.UUID{domainID},
+			deleted: []string{domainID},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -252,8 +253,7 @@ func TestFlowServerImpl_DeleteNVLinkDomain(t *testing.T) {
 }
 
 func TestFlowServerImpl_PopulateNVLinkDomains(t *testing.T) {
-	domainA := uuid.MustParse("00000000-0000-0000-0000-00000000000a")
-	domainB := uuid.MustParse("00000000-0000-0000-0000-00000000000b")
+	domainA, domainB := "group-a", "group-b"
 	rack1, rack2 := uuid.New(), uuid.New()
 	inventory := domainMemberInventory{components: map[string]*component.Component{
 		"machine-1": {ComponentID: "machine-1", RackID: rack1},
@@ -282,13 +282,13 @@ func TestFlowServerImpl_PopulateNVLinkDomains(t *testing.T) {
 		racks, components := newRacks(), newComponents()
 		require.NoError(t, server.populateNVLinkDomains(t.Context(), racks, components))
 
-		assert.Equal(t, []string{domainA.String(), domainB.String()}, racks[0].GetNvlDomainExternalIds())
-		assert.Equal(t, []*pb.UUID{protobuf.UUIDTo(domainA), protobuf.UUIDTo(domainB)}, racks[0].GetNvlDomainIds())
-		assert.Empty(t, racks[1].GetNvlDomainIds(), "a rack without members has no Domain")
+		assert.Equal(t, []string{domainA, domainB}, racks[0].GetNvlDomainExternalIds())
+		assert.Empty(t, racks[0].GetNvlDomainIds(), "Core Domain IDs are not UUIDs")
+		assert.Empty(t, racks[1].GetNvlDomainExternalIds(), "a rack without members has no Domain")
 		assert.Nil(t, racks[1].GetComponents()[0].GetNvlDomainId(), "a non-member keeps no stale Domain")
-		assert.Equal(t, domainB.String(), components[0].GetNvlDomainExternalId())
-		assert.Equal(t, domainB.String(), components[0].GetNvlDomainId().GetId())
-		assert.Equal(t, domainA.String(), components[1].GetNvlDomainExternalId())
+		assert.Equal(t, domainB, components[0].GetNvlDomainExternalId())
+		assert.Nil(t, components[0].GetNvlDomainId(), "Core Domain IDs are not UUIDs")
+		assert.Equal(t, domainA, components[1].GetNvlDomainExternalId())
 	})
 	t.Run("without the NICo provider", func(t *testing.T) {
 		server := &FlowServerImpl{inventoryManager: inventory}

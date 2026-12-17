@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -64,18 +63,18 @@ func (c *domainForgeClient) FindNvLinkDomainsByIds(ctx context.Context, request 
 	return &corev1.NvLinkDomainList{Domains: found}, nil
 }
 
-func coreDomain(id uuid.UUID) *corev1.NvLinkDomain {
+func coreDomain(id string) *corev1.NvLinkDomain {
 	rack, slot := uint32(1), uint32(0)
 	return &corev1.NvLinkDomain{
-		Id:          &corev1.UUID{Value: id.String()},
+		Id:          &corev1.UUID{Value: id},
 		RackGroupId: &corev1.RackGroupId{Id: "group-a"},
 		Members:     []*corev1.NvLinkDomainMember{{RackIndex: &rack, SlotIndex: &slot, ComponentType: "Compute"}},
 	}
 }
 
 func TestGetNVLinkDomainsOmitsDomainsRemovedDuringRead(t *testing.T) {
-	kept := uuid.New()
-	forgeClient := &domainForgeClient{domains: []*corev1.NvLinkDomain{coreDomain(kept)}, removed: uuid.NewString()}
+	kept := "group-a"
+	forgeClient := &domainForgeClient{domains: []*corev1.NvLinkDomain{coreDomain(kept)}, removed: "group-b"}
 	client := &grpcClient{gclient: newBatchingForgeClient(forgeClient), grpcTimeout: time.Minute}
 
 	domains, err := client.GetNVLinkDomains(t.Context())
@@ -83,14 +82,15 @@ func TestGetNVLinkDomainsOmitsDomainsRemovedDuringRead(t *testing.T) {
 	require.Len(t, domains, 1)
 	assert.Equal(t, kept, domains[0].ID)
 	// Core's max_find_by_ids of one splits the detail read into batches.
-	assert.Equal(t, [][]string{{forgeClient.removed}, {kept.String()}}, forgeClient.batches)
+	assert.Equal(t, [][]string{{forgeClient.removed}, {kept}}, forgeClient.batches)
 	// The ID list and the detail read each get their own timeout.
 	require.Len(t, forgeClient.deadlines, 4)
 	assert.Greater(t, forgeClient.deadlines[1].Sub(forgeClient.deadlines[0]), 5*time.Millisecond)
 }
 
 func TestNVLinkDomainFromCore(t *testing.T) {
-	id := uuid.New()
+	// A Core-managed Domain's ID is its rack group ID.
+	id := "group-a"
 	deleted := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	ptr := func(s string) *string { return &s }
 	lifecycle := func(state string, reason *corev1.ControllerStateReason) *corev1.NvLinkDomainStatus {
@@ -139,7 +139,7 @@ func TestNVLinkDomainFromCore(t *testing.T) {
 			},
 			wantState: ptr("discovering"),
 		},
-		{name: "invalid ID", mutate: func(d *corev1.NvLinkDomain) { d.Id = &corev1.UUID{Value: uuid.Nil.String()} }, wantErr: "invalid ID"},
+		{name: "blank ID", mutate: func(d *corev1.NvLinkDomain) { d.Id = &corev1.UUID{Value: " "} }, wantErr: "invalid ID"},
 		{name: "missing rack group", mutate: func(d *corev1.NvLinkDomain) { d.RackGroupId = nil }, wantErr: "no rack group"},
 		{name: "incomplete member", mutate: func(d *corev1.NvLinkDomain) { d.Members[0].SlotIndex = nil }, wantErr: "incomplete member"},
 		{name: "invalid state", mutate: func(d *corev1.NvLinkDomain) { d.Status = lifecycle("ready", nil) }, wantErr: "invalid lifecycle state"},
