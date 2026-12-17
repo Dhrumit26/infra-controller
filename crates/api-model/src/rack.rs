@@ -1032,9 +1032,8 @@ pub struct RackConfig {
     #[serde(default)]
     pub maintenance_requested: Option<MaintenanceScope>,
 
-    /// Operator request to terminate the active rack maintenance cycle. The rack
-    /// state controller consumes this flag, performs device cleanup, and
-    /// transitions the rack to [`RackState::Error`].
+    /// Retired: termination is requested on the rack's NVLink Domain. The rack
+    /// controller consumes a value left by a retired workflow.
     #[serde(default)]
     pub maintenance_termination_requested: bool,
 }

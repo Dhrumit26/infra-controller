@@ -1046,7 +1046,8 @@ service Forge {
   // On-demand rack maintenance (full rack or partial)
   rpc OnDemandRackMaintenance(RackMaintenanceOnDemandRequest) returns (RackMaintenanceOnDemandResponse);
 
-  // Terminate active rack maintenance and transition the rack to Error.
+  // Terminate active maintenance of the rack's NVLink Domain and transition the
+  // Domain to Error.
   rpc TerminateRackMaintenance(RackMaintenanceTerminateRequest) returns (RackMaintenanceTerminateResponse);
 
   // TPM CA certs Management
@@ -9121,7 +9122,8 @@ message ConfigureNmxClusterActivity {
 }
 
 message PowerSequenceActivity {
-  // Explicitly gracefully reboot all rack compute hosts before NMX-C configuration.
+  // Explicitly gracefully reboot every declared compute member of the NVLink
+  // Domain before NMX-C configuration.
   // Pending maintenance, instances, or ineligible hosts block the entire batch.
 }
 
